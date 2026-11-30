@@ -197,7 +197,7 @@ private fun PcLyrics(vm: MainViewModel, accent: Color, modifier: Modifier = Modi
     val st by PcLink.state.collectAsState()
     val cat by PcLink.catalog.collectAsState()
     val track = cat ?: remember(st?.coverKey, st?.durationMs != null && st!!.durationMs > 0) { st?.takeIf { it.hasSession && it.title.isNotBlank() }?.asTrack() }
-    LyricsView(track, vm.player.state.value, vm, accent, modifier, position = PcLink.position, onSeek = { PcLink.seekTo(it) })
+    LyricsView(track, vm.player.state.value, vm, accent, modifier, position = PcLink.position, onSeek = { PcLink.seekTo(it) }, keepAwake = st?.playing == true)
 }
 
 /** Botón para elegir dónde suena: este teléfono o la PC. */

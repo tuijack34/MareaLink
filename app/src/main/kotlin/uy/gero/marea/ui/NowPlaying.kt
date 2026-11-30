@@ -1,5 +1,6 @@
 package uy.gero.marea.ui
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
@@ -266,13 +267,32 @@ fun SuggestButton(st: PlayerUiState, player: PlayerController, modifier: Modifie
 
 // ---------- Letra ----------
 
+/** Cuántas letras visibles piden pantalla prendida (puede haber dos a la vez durante una animación). */
+private var screenOnRequests = 0
+
+/** Mientras haya una letra en pantalla y esté sonando, el celu no se apaga solo. */
+@Composable
+fun KeepScreenOnWhile(active: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(active) {
+        if (active) screenOnRequests++
+        view.keepScreenOn = screenOnRequests > 0
+        onDispose {
+            if (active) screenOnRequests = (screenOnRequests - 1).coerceAtLeast(0)
+            view.keepScreenOn = screenOnRequests > 0
+        }
+    }
+}
+
 @Composable
 fun LyricsView(
     track: Track?, st: PlayerUiState, vm: MainViewModel, accent: Color, modifier: Modifier = Modifier,
     // para la PC: otra fuente de posición y otra forma de saltar
     position: kotlinx.coroutines.flow.StateFlow<Float> = vm.player.position,
     onSeek: (Float) -> Unit = { vm.player.seekTo(it) },
+    keepAwake: Boolean = st.isPlaying,
 ) {
+    KeepScreenOnWhile(keepAwake)
     var lyrics by remember(track?.id) { mutableStateOf<Lyrics?>(null) }
     var loading by remember(track?.id) { mutableStateOf(true) }
     var failed by remember(track?.id) { mutableStateOf<String?>(null) }
@@ -646,7 +666,9 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                     // Reproductor ocupando toda la pantalla; scrolleando hacia abajo aparecen la letra y la cola
                     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
                         val h = maxHeight
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        val stackScroll = rememberScrollState()
+                        val lyricsShown = stackScroll.value > with(androidx.compose.ui.platform.LocalDensity.current) { (h * 0.4f).toPx() }
+                        Column(Modifier.fillMaxSize().verticalScroll(stackScroll)) {
                             Box(Modifier.fillMaxWidth().height(h), contentAlignment = Alignment.Center) {
                                 Column(Modifier.widthIn(max = 620.dp).fillMaxHeight().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                                     GestureCover(
@@ -672,7 +694,7 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                             ) {
                                 Column {
                                     Text("Letra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 18.dp))
-                                    LyricsView(t, st, vm, accent)
+                                    LyricsView(t, st, vm, accent, keepAwake = st.isPlaying && lyricsShown)
                                 }
                             }
                             Box(
