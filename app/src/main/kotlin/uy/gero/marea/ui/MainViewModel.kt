@@ -106,6 +106,8 @@ class MainViewModel : ViewModel() {
     var onPc by mutableStateOf(false)
     /** Panel derecho del reproductor grande (Letra / Cola / Las dos): se recuerda al volver a abrirlo. */
     var wideTab by mutableStateOf(PlayerTab.LYRICS)
+    /** Fold abierto: portada corrida y letra | cola en dos columnas. */
+    var wideColumns by mutableStateOf(false)
 
     init {
         // el temporizador para dormir pausa lo que estés controlando (teléfono o PC)

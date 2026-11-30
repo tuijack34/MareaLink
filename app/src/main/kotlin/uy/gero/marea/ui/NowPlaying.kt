@@ -1,5 +1,9 @@
 package uy.gero.marea.ui
 
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MoreVert
@@ -623,6 +627,11 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                         Text("REPRODUCIENDO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         st.sourceLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
+                    if (wide && !uy.gero.marea.MareaApp.instance.settings.state.collectAsState().value.playerStacked) {
+                        IconButton(onClick = { vm.wideColumns = !vm.wideColumns }) {
+                            Icon(if (vm.wideColumns) Icons.Default.VerticalSplit else Icons.Default.ViewColumn, if (vm.wideColumns) "Volver a la portada" else "Letra y cola en columnas")
+                        }
+                    }
                     if (wide) {
                         val stacked = uy.gero.marea.MareaApp.instance.settings.state.collectAsState().value.playerStacked
                         IconButton(onClick = { uy.gero.marea.MareaApp.instance.settings.update { it.copy(playerStacked = !it.playerStacked) } }) {
@@ -674,7 +683,55 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                         }
                     }
                 } else if (wide) {
-                    // Pantalla abierta: portada + controles a la izquierda, letra/cola a la derecha.
+                    // Pantalla abierta. Deslizando a la izquierda sobre la letra (o con el botón) se corre la portada
+                    // y quedan dos columnas: letra | cola. Deslizando a la derecha vuelve.
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val swipeModifier = Modifier.pointerInput(Unit) {
+                        var dx = 0f
+                        val limit = with(density) { 72.dp.toPx() }
+                        detectHorizontalDragGestures(
+                            onDragStart = { dx = 0f },
+                            onDragEnd = {
+                                if (dx < -limit && !vm.wideColumns) vm.wideColumns = true
+                                else if (dx > limit && vm.wideColumns) vm.wideColumns = false
+                            },
+                        ) { _, amount -> dx += amount }
+                    }
+                    AnimatedContent(
+                        vm.wideColumns,
+                        transitionSpec = {
+                            if (targetState) (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 3 } + fadeOut())
+                            else (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                        },
+                        label = "columnas",
+                    ) { columns ->
+                    if (columns) {
+                        Column(Modifier.fillMaxSize().padding(16.dp)) {
+                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(GroupRadius)).background(Color.Black.copy(alpha = 0.25f)).then(swipeModifier)) {
+                                    Text("Letra", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 4.dp))
+                                    LyricsView(t, st, vm, accent)
+                                }
+                                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(GroupRadius)).background(Color.Black.copy(alpha = 0.25f))) {
+                                    QueueView(st, vm, actions)
+                                }
+                            }
+                            // barra chica: portada (tocala para volver), tema y controles
+                            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).clickable { vm.wideColumns = false }) {
+                                    SmoothCover(t.cover ?: t.coverLarge, Modifier.fillMaxSize())
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.artistLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    SeekBar(st, vm.player, accent)
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Box(Modifier.widthIn(max = 340.dp)) { Controls(st, vm.player, accent, big = false) }
+                            }
+                        }
+                    } else {
                     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                             GestureCover(
@@ -689,7 +746,7 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                             SeekBar(st, vm.player, accent)
                             Controls(st, vm.player, accent)
                         }
-                        Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(GroupRadius)).background(Color.Black.copy(alpha = 0.25f))) {
+                        Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(GroupRadius)).background(Color.Black.copy(alpha = 0.25f)).then(swipeModifier)) {
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(12.dp)) {
                                 listOf(PlayerTab.LYRICS, PlayerTab.QUEUE, PlayerTab.BOTH).forEachIndexed { i, pt ->
                                     SegmentedButton(selected = (if (tab == PlayerTab.NOW) PlayerTab.LYRICS else tab) == pt, onClick = { tab = pt; vm.wideTab = pt }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(pt.label) }
@@ -706,6 +763,8 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                                 else -> LyricsView(t, st, vm, accent)
                             }
                         }
+                    }
+                    }
                     }
                 } else {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
