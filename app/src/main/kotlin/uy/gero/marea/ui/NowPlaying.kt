@@ -1,5 +1,6 @@
 package uy.gero.marea.ui
 
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.mutableFloatStateOf
@@ -114,7 +115,7 @@ import uy.gero.marea.PlayerUiState
 import uy.gero.marea.RepeatMode
 import uy.gero.marea.Track
 
-enum class PlayerTab(val label: String) { NOW("Ahora"), LYRICS("Letra"), QUEUE("Cola") }
+enum class PlayerTab(val label: String) { NOW("Ahora"), LYRICS("Letra"), QUEUE("Cola"), BOTH("Las dos") }
 
 // ---------- Piezas ----------
 
@@ -613,6 +614,8 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
     Box(Modifier.fillMaxSize().clickable(enabled = false) {}) {
         AnimatedCoverBackground(accent)
         WidthAware { wide ->
+            // abierto: arranca en lo último que elegiste (Letra / Cola / Las dos)
+            LaunchedEffect(wide) { if (wide && tab == PlayerTab.NOW) tab = vm.wideTab }
             Column(Modifier.fillMaxSize().dragDownToDismiss { vm.fullPlayerOpen = false }.windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.fullPlayerOpen = false }) { Icon(Icons.Default.KeyboardArrowDown, "Cerrar", Modifier.size(32.dp)) }
@@ -688,11 +691,20 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                         }
                         Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(GroupRadius)).background(Color.Black.copy(alpha = 0.25f))) {
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(12.dp)) {
-                                listOf(PlayerTab.LYRICS, PlayerTab.QUEUE).forEachIndexed { i, pt ->
-                                    SegmentedButton(selected = (if (tab == PlayerTab.NOW) PlayerTab.LYRICS else tab) == pt, onClick = { tab = pt }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(pt.label) }
+                                listOf(PlayerTab.LYRICS, PlayerTab.QUEUE, PlayerTab.BOTH).forEachIndexed { i, pt ->
+                                    SegmentedButton(selected = (if (tab == PlayerTab.NOW) PlayerTab.LYRICS else tab) == pt, onClick = { tab = pt; vm.wideTab = pt }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(pt.label) }
                                 }
                             }
-                            if (tab == PlayerTab.QUEUE) QueueView(st, vm, actions) else LyricsView(t, st, vm, accent)
+                            when (tab) {
+                                PlayerTab.QUEUE -> QueueView(st, vm, actions)
+                                // letra arriba y cola abajo, a la vez
+                                PlayerTab.BOTH -> Column(Modifier.fillMaxSize()) {
+                                    Box(Modifier.weight(0.56f).fillMaxWidth()) { LyricsView(t, st, vm, accent) }
+                                    HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                    Box(Modifier.weight(0.44f).fillMaxWidth()) { QueueView(st, vm, actions) }
+                                }
+                                else -> LyricsView(t, st, vm, accent)
+                            }
                         }
                     }
                 } else {
@@ -705,7 +717,7 @@ fun FullPlayer(st: PlayerUiState, vm: MainViewModel, actions: TrackActions, cove
                                         onLongPress = { vm.player.state.value.current?.let { vm.sheetTrack = it } }, onDoubleTap = { if (!vm.isFavorite(t)) vm.toggleFavorite(t) },
                                     ) { BreathingCover(t, st.isPlaying, Modifier.fillMaxSize()) }
                                 }
-                                PlayerTab.LYRICS -> LyricsView(t, st, vm, accent)
+                                PlayerTab.LYRICS, PlayerTab.BOTH -> LyricsView(t, st, vm, accent)
                                 PlayerTab.QUEUE -> QueueView(st, vm, actions)
                             }
                         }

@@ -388,9 +388,16 @@ class PlayerController(private val app: MareaApp) {
         if (!matchesPending && pendTrack != null && lastTried == PlayMethod.SEARCH) {
             if (searchVariant < 2) {
                 searchVariant++
-                DiagLog.add("Link", "La búsqueda puso \"$title\" (id=$mediaId) en vez de \"${pendTrack.fullTitle}\"; pruebo otra búsqueda (${searchVariant + 1}/3)")
+                DiagLog.add("Link", "La búsqueda puso \"$title\" (id=$mediaId) en vez de \"${pendTrack.fullTitle}\" de \"${pendTrack.albumTitle}\" (id=${pendTrack.id}); pruebo otra búsqueda (${searchVariant + 1}/3)")
                 _mismatch.value = "$title — $artist"
                 send(pendTrack, PlayMethod.SEARCH)
+                return
+            }
+            if (searchVariant == 2 && mediaIdTrusted && pendTrack.id.all { it.isDigit() }) {
+                searchVariant = 3
+                DiagLog.add("Link", "La búsqueda no encuentra la versión exacta; vuelvo a pedir por id")
+                lastTried = PlayMethod.MEDIA_ID
+                send(pendTrack, PlayMethod.MEDIA_ID)
                 return
             }
             if (looseMatch(pendTrack, title)) {
@@ -412,6 +419,7 @@ class PlayerController(private val app: MareaApp) {
                     app.getSharedPreferences("marea", Context.MODE_PRIVATE).edit().putString("workingMethod", lastTried!!.name).apply()
                 }
                 confirmedAt = SystemClock.elapsedRealtime()
+                if (lastTried == PlayMethod.MEDIA_ID && !mediaIdTrusted) { mediaIdTrusted = true; mediaIdFailedAt = 0L }
                 DiagLog.add("Link", "Confirmado: sonó lo que pedimos (método ${lastTried?.name})")
                 maybeAutoSuggest()
                 queueNextInTidal()
@@ -518,7 +526,15 @@ class PlayerController(private val app: MareaApp) {
     /** Variantes de búsqueda si TIDAL pone otro tema: 0 = título (versión) artista · 1 = título artista álbum · 2 = título artista. */
     private var searchVariant = 0
     /** El pedido por id exacto no respondió en esta sesión: no lo volvemos a intentar hasta reabrir la app. */
-    private var mediaIdFailed = false
+    private val linkPrefs by lazy { app.getSharedPreferences("marea", Context.MODE_PRIVATE) }
+    /** El pedido por id (TRACK::…) ya funcionó alguna vez en este teléfono: nunca lo desactivamos por una demora. */
+    private var mediaIdTrusted: Boolean
+        get() = linkPrefs.getBoolean("mediaIdTrusted", false)
+        set(v) { linkPrefs.edit().putBoolean("mediaIdTrusted", v).apply() }
+    /** Si nunca funcionó y falla, lo dejamos de intentar un rato (no para siempre). */
+    private var mediaIdFailedAt = 0L
+    private val mediaIdFailed: Boolean
+        get() = !mediaIdTrusted && mediaIdFailedAt != 0L && SystemClock.elapsedRealtime() - mediaIdFailedAt < 10 * 60_000L
     /** Lo que TIDAL está sonando de verdad cuando no coincide con lo que pedimos (para mostrarlo). */
     private val _mismatch = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val mismatch: kotlinx.coroutines.flow.StateFlow<String?> = _mismatch
@@ -527,26 +543,48 @@ class PlayerController(private val app: MareaApp) {
         pendingId = t.id
         searchVariant = 0
         verifyJob?.cancel()
+        val byId = t.id.all { it.isDigit() } && !mediaIdFailed
         val chain: List<PlayMethod> = when (method) {
             PlayMethod.AUTO -> (
-                (if (!mediaIdFailed && t.id.all { it.isDigit() }) listOf(PlayMethod.MEDIA_ID) else emptyList()) +
-                    listOfNotNull(workingMethod) + listOf(PlayMethod.URI, PlayMethod.SEARCH, PlayMethod.DEEPLINK)
-                ).distinct().filter { it != PlayMethod.MEDIA_ID || !mediaIdFailed }
+                (if (byId) listOf(PlayMethod.MEDIA_ID) else emptyList()) +
+                    // si el pedido por id ya funcionó antes, la búsqueda queda como último recurso (puede poner otra versión)
+                    (if (byId && mediaIdTrusted) listOf(PlayMethod.MEDIA_ID, PlayMethod.SEARCH, PlayMethod.URI, PlayMethod.DEEPLINK)
+                    else listOfNotNull(workingMethod) + listOf(PlayMethod.URI, PlayMethod.SEARCH, PlayMethod.DEEPLINK))
+                ).filter { it != PlayMethod.MEDIA_ID || byId }.let { l ->
+                    // MEDIA_ID puede aparecer dos veces (segundo intento tras despertar a TIDAL); el resto, una
+                    val out = mutableListOf<PlayMethod>(); var ids = 0
+                    l.forEach { m -> if (m == PlayMethod.MEDIA_ID) { if (ids < 2) { out += m; ids++ } } else if (m !in out) out += m }
+                    out
+                }
             else -> listOf(method)
         }
         verifyJob = scope.launch {
+            var idTries = 0
             for ((i, m) in chain.withIndex()) {
+                if (m == PlayMethod.MEDIA_ID && idTries++ > 0) {
+                    // segundo intento por id: TIDAL suele tardar cuando estuvo un rato quieto; lo despertamos primero
+                    DiagLog.add("Link", "TIDAL tardó; lo despierto y vuelvo a pedir por id")
+                    runCatching { wakeTidal() }
+                    delay(600)
+                }
                 if (!send(t, m)) continue
                 lastTried = m
                 // esperamos a que la metadata de TIDAL confirme el tema
-                val timeout = when (m) { PlayMethod.DEEPLINK -> 9000L; PlayMethod.MEDIA_ID -> 3000L; else -> 4500L }
+                val timeout = when (m) {
+                    PlayMethod.DEEPLINK -> 9000L
+                    PlayMethod.MEDIA_ID -> if (mediaIdTrusted) 6000L else 3500L
+                    else -> 4500L
+                }
                 val start = SystemClock.elapsedRealtime()
                 while (SystemClock.elapsedRealtime() - start < timeout) {
                     if (pendingId != t.id) return@launch // confirmado (o se pidió otro)
                     delay(150)
                 }
                 DiagLog.add("Link", "Método ${m.name}: TIDAL no puso \"${t.title}\" en ${timeout / 1000}s")
-                if (m == PlayMethod.MEDIA_ID) { mediaIdFailed = true; DiagLog.add("Link", "El pedido por id no anda en esta versión de TIDAL; sigo con búsqueda") }
+                if (m == PlayMethod.MEDIA_ID && !mediaIdTrusted && chain.getOrNull(i + 1) != PlayMethod.MEDIA_ID) {
+                    mediaIdFailedAt = SystemClock.elapsedRealtime()
+                    DiagLog.add("Link", "El pedido por id no respondió; pruebo con búsqueda y lo reintento en 10 min")
+                }
                 if (m == PlayMethod.DEEPLINK && controller != null) {
                     // Abrió la pantalla del tema pero no lo reprodujo: intentamos darle play
                     controller?.transportControls?.play()

@@ -104,6 +104,8 @@ class MainViewModel : ViewModel() {
     var fullPlayerOpen by mutableStateOf(false)
     /** true = los controles manejan el TIDAL de la PC (Marea PC) en vez del teléfono */
     var onPc by mutableStateOf(false)
+    /** Panel derecho del reproductor grande (Letra / Cola / Las dos): se recuerda al volver a abrirlo. */
+    var wideTab by mutableStateOf(PlayerTab.LYRICS)
 
     init {
         // el temporizador para dormir pausa lo que estés controlando (teléfono o PC)
