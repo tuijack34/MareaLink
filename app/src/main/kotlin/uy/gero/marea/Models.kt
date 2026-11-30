@@ -15,11 +15,24 @@ data class Track(
     val cover: String?,
     val coverLarge: String?,
     val trackNumber: Int? = null,
+    val isrc: String? = null,
 ) {
     val fullTitle: String get() = if (version.isNullOrBlank()) title else "$title ($version)"
     val artistLine: String get() = artists.joinToString(", ") { it.name }
     val isHiRes: Boolean get() = tags.any { it.contains("HIRES", true) || it.contains("HI_RES", true) }
     val isAtmos: Boolean get() = tags.any { it.contains("ATMOS", true) }
+
+    /**
+     * Claves que identifican la misma grabación aunque TIDAL le dé otro id (el mismo tema en el
+     * álbum, en el single o en una compilación): el id, el ISRC, y título+artista+duración.
+     */
+    val sameSongKeys: List<String> get() = listOfNotNull(
+        "id:$id",
+        isrc?.takeIf { it.isNotBlank() }?.let { "isrc:${it.uppercase()}" },
+        "s:" + java.text.Normalizer.normalize(fullTitle.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim() +
+            "|" + (artists.firstOrNull()?.id ?: artistLine.lowercase()) + "|" + explicit + "|" + (durationSec + 1) / 3,
+    )
 }
 
 data class Album(

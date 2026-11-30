@@ -540,6 +540,7 @@ class TidalApi(private val credentials: CredentialsProvider) {
             albumTitle = albumTitle,
             cover = album?.cover,
             coverLarge = album?.coverLarge,
+            isrc = at.optString("isrc").takeIf { it.isNotBlank() && it != "null" },
         )
     }
 

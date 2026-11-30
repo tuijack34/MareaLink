@@ -232,7 +232,7 @@ fun TrackCollection(
             item {
                 CollectionHeader(
                     title = title, subtitle = subtitle,
-                    meta = listOfNotNull(meta?.takeIf { it.isNotBlank() }, if (loaded.loading) "cargando ${tracks.size}…" else null).joinToString(" · "),
+                    meta = listOfNotNull(meta?.takeIf { it.isNotBlank() }, if (loaded.loading) "cargando ${tracks.size}…" else if (loaded.refreshing) "actualizando…" else null).joinToString(" · "),
                     cover = cover, coverColors = coverColors,
                     onPlay = { onPlay(false) }, onShuffle = { onPlay(true) },
                     onRadio = tracks.firstOrNull()?.let { first -> { vm.player.startRadio(first) } },

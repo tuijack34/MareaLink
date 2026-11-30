@@ -34,15 +34,64 @@ sealed interface Screen {
 }
 
 /** Lista que se carga completa en segundo plano (rápido, en paralelo). */
-class LoadedList {
+class LoadedList(private val noRepeats: Boolean = false) {
     val tracks = mutableStateListOf<Track>()
     var loading by mutableStateOf(true)
+    /** Se muestra lo guardado en el teléfono y mientras tanto se trae lo nuevo de TIDAL. */
+    var refreshing by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    private val seen = HashSet<String>()
+
+    private fun accept(t: Track): Boolean {
+        if (!noRepeats) return true
+        val keys = t.sameSongKeys
+        if (keys.any { it in seen }) return false
+        seen += keys
+        return true
+    }
+
+    /** Agrega sin repetir (en "me gusta" tampoco entra el mismo tema con otro id). */
+    fun addUnique(list: List<Track>, atStart: Boolean = false) {
+        val fresh = list.filter { accept(it) }
+        if (fresh.isEmpty()) return
+        if (atStart) tracks.addAll(0, fresh) else tracks.addAll(fresh)
+    }
+
+    fun replaceAll(list: List<Track>) {
+        seen.clear()
+        val fresh = list.filter { accept(it) }
+        if (fresh.map { it.id } == tracks.map { it.id }) { tracks.indices.forEach { if (tracks[it] != fresh[it]) tracks[it] = fresh[it] }; return }
+        tracks.clear(); tracks.addAll(fresh)
+    }
+
+    fun remove(id: String) {
+        tracks.removeAll { it.id == id }
+        if (noRepeats) { seen.clear(); tracks.forEach { seen += it.sameSongKeys } }
+    }
 }
 
 /** Lista paginada simple, en estado de Compose. */
-class Paged<T>(private val scope: CoroutineScope, private val name: String = "lista", private val loader: suspend (String?) -> Page<T>) {
+class Paged<T>(
+    private val scope: CoroutineScope, private val name: String = "lista",
+    /** Si se pasa, no entra nada que comparta alguna clave con lo que ya está (evita repetidos). */
+    private val keys: ((T) -> List<String>)? = null,
+    private val loader: suspend (String?) -> Page<T>,
+) {
     val items = mutableStateListOf<T>()
+    private val seen = HashSet<String>()
+    private var generation = 0
+
+    private fun addUnique(list: List<T>, atStart: Boolean = false) {
+        val k = keys
+        val fresh = if (k == null) list else list.filter { t -> val ks = k(t); if (ks.any { it in seen }) false else { seen += ks; true } }
+        if (atStart) items.addAll(0, fresh) else items.addAll(fresh)
+    }
+
+    fun addFirst(t: T) = addUnique(listOf(t), atStart = true)
+    fun removeWhere(pred: (T) -> Boolean) {
+        items.removeAll(pred)
+        keys?.let { k -> seen.clear(); items.forEach { seen += k(it) } }
+    }
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var done by mutableStateOf(false); private set
@@ -53,33 +102,41 @@ class Paged<T>(private val scope: CoroutineScope, private val name: String = "li
 
     fun refresh() {
         started = true
-        items.clear(); next = null; done = false; error = null
+        generation++
+        items.clear(); seen.clear(); next = null; done = false; error = null
+        loading = false
         loadMore()
     }
 
     fun loadMore() {
         if (loading || done) return
         loading = true
+        val gen = generation
         scope.launch {
             runCatching { loader(next) }
                 .onSuccess { p ->
-                    items.addAll(p.items)
+                    // una carga vieja (de antes de refrescar) no se suma: eso duplicaba páginas
+                    if (gen != generation) return@launch
+                    addUnique(p.items)
                     uy.gero.marea.DiagLog.add("Lista", "$name: +${p.items.size} (hay más: ${p.next != null})")
                     next = p.next
                     done = p.next == null
                     error = null
                 }
-                .onFailure { error = it.message ?: "Error"; Log.w("Paged", "falló", it); uy.gero.marea.DiagLog.add("Lista", "$name: ${it::class.simpleName}: ${it.message}") }
-            loading = false
+                .onFailure { if (gen != generation) return@launch; error = it.message ?: "Error"; Log.w("Paged", "falló", it); uy.gero.marea.DiagLog.add("Lista", "$name: ${it::class.simpleName}: ${it.message}") }
+            if (gen == generation) loading = false
         }
     }
 
     /** Carga todo (hasta un tope) — útil para "Reproducir todo". */
     suspend fun loadAll(maxPages: Int = 50): List<T> {
         var pages = 0
+        while (loading) kotlinx.coroutines.delay(100) // no pedir la misma página dos veces a la vez
         while (!done && pages++ < maxPages) {
-            val p = runCatching { loader(next) }.getOrElse { break }
-            items.addAll(p.items); next = p.next; done = p.next == null
+            loading = true
+            val p = runCatching { loader(next) }.getOrElse { loading = false; break }
+            addUnique(p.items); next = p.next; done = p.next == null
+            loading = false
         }
         return items.toList()
     }
@@ -160,18 +217,35 @@ class MainViewModel : ViewModel() {
     val playlists = Paged(viewModelScope, "Playlists") { api.myPlaylists(it) }
     val albums = Paged(viewModelScope, "Álbumes") { n -> api.favoriteAlbums(n).also { p -> p.items.forEach { favoriteAlbumIds[it.id] = true } } }
     val artists = Paged(viewModelScope, "Artistas") { api.favoriteArtists(it) }
-    val tracks = Paged(viewModelScope, "Canciones") { n -> api.favoriteTracks(n).also { p -> p.items.forEach { favoriteTrackIds[it.id] = true } } }
+    val tracks = Paged(viewModelScope, "Canciones", keys = { t: Track -> t.sameSongKeys }) { n -> api.favoriteTracks(n).also { p -> p.items.forEach { favoriteTrackIds[it.id] = true } } }
 
     private val loadedLists = HashMap<String, LoadedList>()
+    private var prefetched = false
 
     private fun loadList(key: String, path: String, params: List<Pair<String, String>>): LoadedList =
         loadedLists.getOrPut(key) {
-            LoadedList().also { l ->
+            LoadedList(noRepeats = key == "liked").also { l ->
                 viewModelScope.launch {
-                    runCatching { api.loadAllTracksFast(path, params) { chunk -> l.tracks.addAll(chunk); if (key == "liked") chunk.forEach { favoriteTrackIds[it.id] = true } } }
-                        .onFailure { l.error = it.message }
-                    l.loading = false
-                    uy.gero.marea.DiagLog.add("Lista", "$key: ${l.tracks.size} temas cargados")
+                    // 1) lo que quedó guardado de la última vez aparece al toque
+                    val cached = uy.gero.marea.ListCache.read(key)
+                    if (cached != null && l.tracks.isEmpty()) {
+                        l.addUnique(cached); l.loading = false; l.refreshing = true
+                        if (key == "liked") cached.forEach { favoriteTrackIds[it.id] = true }
+                    }
+                    // 2) y en el fondo se trae la versión actual de TIDAL
+                    val fresh = mutableListOf<Track>()
+                    runCatching {
+                        api.loadAllTracksFast(path, params) { chunk ->
+                            fresh += chunk
+                            if (cached == null) l.addUnique(chunk)
+                            if (key == "liked") chunk.forEach { favoriteTrackIds[it.id] = true }
+                        }
+                    }.onSuccess {
+                        if (cached != null) l.replaceAll(fresh)
+                        uy.gero.marea.ListCache.write(key, fresh)
+                    }.onFailure { if (cached == null) l.error = it.message }
+                    l.loading = false; l.refreshing = false
+                    uy.gero.marea.DiagLog.add("Lista", "$key: ${l.tracks.size} temas" + if (cached != null) " (había ${cached.size} guardados)" else "")
                 }
             }
         }
@@ -236,6 +310,16 @@ class MainViewModel : ViewModel() {
         }
         playlists.ensureStarted(); albums.ensureStarted(); tracks.ensureStarted()
         if (force || !favSyncedOnce) { favSyncedOnce = true; syncFavoriteIds() }
+        if (!prefetched) {
+            // tus me gusta y las playlists ancladas se van cargando solas en el fondo, de a una,
+            // así cuando las abrís ya están
+            prefetched = true
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(2500)
+                likedTracks()
+                pinnedPlaylists.toList().take(6).forEach { kotlinx.coroutines.delay(1500); playlistTracks(it.id) }
+            }
+        }
         if (mixesLoaded && !force) return
         mixesLoaded = true
         viewModelScope.launch {
@@ -352,8 +436,8 @@ class MainViewModel : ViewModel() {
             runCatching { api.setTrackFavorite(t.id, now) }
                 .onSuccess {
                     message = if (now) "Agregado a tus canciones" else "Quitado de tus canciones"
-                    if (now) tracks.items.add(0, t) else tracks.items.removeAll { it.id == t.id }
-                    loadedLists["liked"]?.tracks?.let { l -> if (now) l.add(0, t) else l.removeAll { it.id == t.id } }
+                    if (now) tracks.addFirst(t) else tracks.removeWhere { it.id == t.id }
+                    loadedLists["liked"]?.let { l -> if (now) l.addUnique(listOf(t), atStart = true) else l.remove(t.id) }
                 }
                 .onFailure { favoriteTrackIds[t.id] = !now; message = "No pude cambiar el favorito: ${it.message}" }
         }
