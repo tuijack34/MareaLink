@@ -36,7 +36,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val set by LocalApp.instance.settings.state.collectAsState()
-            MareaTheme(accentIndex = set.accent, pureBlack = set.pureBlack) { Root() }
+            MareaTheme(accentIndex = set.accent, pureBlack = set.pureBlack) {
+                // fija el color de texto e íconos para todo (también el reproductor grande, que va por encima):
+                // sin esto lo que no tiene color propio salía negro sobre fondo oscuro
+                Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) { Root() }
+            }
         }
     }
 
