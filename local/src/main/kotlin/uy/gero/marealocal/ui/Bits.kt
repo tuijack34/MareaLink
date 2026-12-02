@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -119,16 +120,36 @@ fun Modifier.swipeHorizontal(onSwipeLeft: (() -> Unit)?, onSwipeRight: (() -> Un
     }
 }
 
-/** Portada con gestos: deslizar = otro tema, mantener = menú. */
+/** Portada con gestos: deslizar = otro tema, doble toque = me gusta, mantener = menú. */
 @Composable
-fun GestureCover(modifier: Modifier, onNext: () -> Unit, onPrevious: () -> Unit, onLongPress: () -> Unit, content: @Composable () -> Unit) {
+fun GestureCover(modifier: Modifier, onNext: () -> Unit, onPrevious: () -> Unit, onLongPress: () -> Unit, onDoubleTap: () -> Unit = {}, content: @Composable () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val long by rememberUpdatedState(onLongPress)
+    val dbl by rememberUpdatedState(onDoubleTap)
+    var hearts by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     Box(
         modifier.swipeHorizontal(onSwipeLeft = onNext, onSwipeRight = onPrevious, thresholdDp = 60)
-            .pointerInput(Unit) { detectTapGestures(onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); long() }) },
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); dbl(); hearts++ },
+                    onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); long() },
+                )
+            },
         contentAlignment = Alignment.Center,
-    ) { content() }
+    ) {
+        content()
+        if (hearts > 0) HeartPop(hearts)
+    }
+}
+
+@Composable
+private fun HeartPop(key: Int) {
+    val anim = remember(key) { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(key) { anim.snapTo(0f); anim.animateTo(1f, tween(700)) }
+    val v = anim.value
+    val scale = if (v < 0.3f) v / 0.3f * 1.2f else 1.2f - (v - 0.3f) * 0.3f
+    val alpha = if (v < 0.7f) 1f else 1f - (v - 0.7f) / 0.3f
+    Icon(androidx.compose.material.icons.Icons.Default.Favorite, null, tint = Color.White, modifier = Modifier.size(96.dp).graphicsLayer { scaleX = scale; scaleY = scale; this.alpha = alpha })
 }
 
 fun Modifier.pressScale(): Modifier = composed {

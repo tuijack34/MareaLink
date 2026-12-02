@@ -31,6 +31,9 @@ data class PlayerState(
     val repeat: Repeat = Repeat.OFF,
     val source: String? = null,
     val sleep: String? = null,
+    /** Cuántos de los primeros de [queue] los agregaste vos ("En tu cola"); el resto es de la lista que suena. */
+    val manualCount: Int = 0,
+    val index: Int = 0,
 )
 
 /** El reproductor visto desde la app: maneja la cola, el aleatorio, el temporizador y guarda dónde quedaste. */
@@ -52,12 +55,18 @@ object Engine {
     private var original: MutableList<Long> = mutableListOf()
     private var shuffle = false
     private var source: String? = null
+    private var manual = 0
+    private var lastIndex = -1
+    private var lastMediaId: String? = null
+    private var suggestedFor: String? = null
+    private val colls get() = LocalApp.instance.collections
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
         shuffle = prefs.getBoolean("shuffle", false)
         source = prefs.getString("source", null)
         original = prefs.getString("original", "")!!.split(',').mapNotNull { it.toLongOrNull() }.toMutableList()
+        manual = prefs.getInt("manual", 0)
         scope.launch {
             while (isActive) {
                 controller?.let { c -> if (c.isPlaying || _position.value == 0f) _position.value = c.currentPosition / 1000f }
@@ -96,6 +105,16 @@ object Engine {
     fun refresh() {
         val c = controller ?: return
         val idx = c.currentMediaItemIndex
+        val mid = c.currentMediaItem?.mediaId
+        if (mid != lastMediaId) {
+            // avanzaste en la cola: lo tuyo ("En tu cola") se va consumiendo
+            if (lastMediaId != null && idx > lastIndex && lastIndex >= 0) manual = (manual - (idx - lastIndex)).coerceAtLeast(0)
+            lib.track(mid)?.let { colls.played(it) }
+            uy.gero.marealocal.widget.LocalWidget.refresh(app)
+        }
+        val wasPlaying = _state.value.isPlaying
+        lastMediaId = mid; lastIndex = idx
+        manual = manual.coerceIn(0, (c.mediaItemCount - idx - 1).coerceAtLeast(0))
         val queue = if (c.mediaItemCount == 0) emptyList() else ((idx + 1) until c.mediaItemCount).mapNotNull { lib.track(c.getMediaItemAt(it).mediaId) }
         _state.value = _state.value.copy(
             current = lib.track(c.currentMediaItem?.mediaId),
@@ -106,8 +125,16 @@ object Engine {
             shuffle = shuffle,
             repeat = when (c.repeatMode) { Player.REPEAT_MODE_ONE -> Repeat.ONE; Player.REPEAT_MODE_ALL -> Repeat.ALL; else -> Repeat.OFF },
             source = source,
+            manualCount = manual,
+            index = idx,
         )
         _position.value = c.currentPosition / 1000f
+        if (wasPlaying != c.isPlaying) uy.gero.marealocal.widget.LocalWidget.refresh(app)
+        // se termina la cola: seguimos con temas parecidos
+        if (mid != null && idx == c.mediaItemCount - 1 && suggestedFor != mid && LocalApp.instance.settings.value.autoSuggestions && c.repeatMode == Player.REPEAT_MODE_OFF) {
+            suggestedFor = mid
+            suggest(15)
+        }
     }
 
     private fun item(t: LocalTrack): MediaItem = MediaItem.Builder()
@@ -126,6 +153,7 @@ object Engine {
         original = list.map { it.id }.toMutableList()
         source = from
         shuffle = shuffled
+        manual = 0
         val order = if (shuffled) {
             val first = if (start in list.indices) list[start] else list.random()
             listOf(first) + (list - first).shuffled()
@@ -158,36 +186,76 @@ object Engine {
         val cur = lib.track(c.currentMediaItem?.mediaId)
         if (idx > 0) c.removeMediaItems(0, idx)
         val n = c.mediaItemCount
+        // lo que agregaste vos ("En tu cola") queda primero y en su orden
+        val keep = 1 + manual.coerceAtMost(n - 1)
         if (!shuffle) {
-            val rest = (1 until n).map { c.getMediaItemAt(it) }.shuffled()
-            if (n > 1) c.replaceMediaItems(1, n, rest)
+            val rest = (keep until n).map { c.getMediaItemAt(it) }.shuffled()
+            if (n > keep) c.replaceMediaItems(keep, n, rest)
             shuffle = true
         } else {
             val pos = cur?.let { original.indexOf(it.id) } ?: -1
-            val after = (if (pos >= 0) original.drop(pos + 1) else original).mapNotNull { lib.track(it) }.map { item(it) }
-            if (n > 1) c.replaceMediaItems(1, n, after) else c.addMediaItems(after)
+            val mine = (1 until keep).map { c.getMediaItemAt(it).mediaId }.toSet()
+            val after = (if (pos >= 0) original.drop(pos + 1) else original).filter { it.toString() !in mine }.mapNotNull { lib.track(it) }.map { item(it) }
+            if (n > keep) c.replaceMediaItems(keep, n, after) else c.addMediaItems(after)
             shuffle = false
         }
         prefs.edit { putBoolean("shuffle", shuffle) }
         refresh()
     }
 
-    fun playNext(t: LocalTrack) = withController { c ->
-        if (c.mediaItemCount == 0) { play(listOf(t)); return@withController }
-        c.addMediaItem(c.currentMediaItemIndex + 1, item(t))
-        lib.track(c.currentMediaItem?.mediaId)?.let { cur -> original.indexOf(cur.id).takeIf { it >= 0 }?.let { original.add(it + 1, t.id) } }
+    /** Suena justo después del actual (arriba de "En tu cola"). */
+    fun playNext(tracks: List<LocalTrack>) = withController { c ->
+        if (tracks.isEmpty()) return@withController
+        if (c.mediaItemCount == 0) { play(tracks); return@withController }
+        c.addMediaItems(c.currentMediaItemIndex + 1, tracks.map { item(it) })
+        manual += tracks.size; refresh()
     }
-    fun addToQueue(t: LocalTrack) = withController { c ->
-        if (c.mediaItemCount == 0) { play(listOf(t)); return@withController }
-        c.addMediaItem(item(t)); original.add(t.id)
+    fun playNext(t: LocalTrack) = playNext(listOf(t))
+    /** Como en Spotify: va al final de "En tu cola", antes que el resto de la lista. */
+    fun addToQueue(tracks: List<LocalTrack>) = withController { c ->
+        if (tracks.isEmpty()) return@withController
+        if (c.mediaItemCount == 0) { play(tracks); return@withController }
+        val at = (c.currentMediaItemIndex + 1 + manual).coerceAtMost(c.mediaItemCount)
+        c.addMediaItems(at, tracks.map { item(it) })
+        manual += tracks.size; refresh()
     }
+    fun addToQueue(t: LocalTrack) = addToQueue(listOf(t))
     /** [q] es la posición dentro de "lo que viene" (0 = el siguiente). */
     fun jumpTo(q: Int) = withController { c -> c.seekTo(c.currentMediaItemIndex + 1 + q, 0); c.play() }
-    fun removeAt(q: Int) = withController { c -> c.removeMediaItem(c.currentMediaItemIndex + 1 + q) }
+    fun removeAt(q: Int) = withController { c ->
+        if (q < manual) manual--
+        c.removeMediaItem(c.currentMediaItemIndex + 1 + q)
+    }
     fun moveInQueue(from: Int, to: Int) = withController { c ->
         val base = c.currentMediaItemIndex + 1
         if (from == to) return@withController
+        if (from < manual && to >= manual) manual-- else if (from >= manual && to < manual) manual++
         c.moveMediaItem(base + from, base + to)
+    }
+    fun clearQueue() = withController { c ->
+        val from = c.currentMediaItemIndex + 1
+        if (from < c.mediaItemCount) c.removeMediaItems(from, c.mediaItemCount)
+        manual = 0; suggestedFor = c.currentMediaItem?.mediaId; refresh()
+    }
+
+    /** Temas parecidos a lo que suena: mismos artistas, misma carpeta y tus me gusta, sin repetir lo reciente. */
+    fun suggest(n: Int = 12) = withController { c ->
+        val cur = lib.track(c.currentMediaItem?.mediaId) ?: return@withController
+        val snap = lib.state.value
+        val inQueue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toHashSet()
+        val recent = colls.state.value.recent.take(30).toHashSet()
+        fun ok(t: LocalTrack) = t.mediaId !in inQueue && t.key !in recent
+        val sameArtist = snap.tracks.filter { t -> t.artists.any { it in cur.artists } && ok(t) }.shuffled().take(n / 2)
+        val liked = colls.state.value.liked.mapNotNull { lib.byKey(it) }.filter { ok(it) && it !in sameArtist }.shuffled().take(n / 4)
+        val sameFolder = snap.tracks.filter { it.folder == cur.folder && ok(it) && it !in sameArtist && it !in liked }.shuffled()
+        val picks = (sameArtist + liked + sameFolder).take(n).ifEmpty { snap.tracks.filter { ok(it) }.shuffled().take(n) }
+        if (picks.isNotEmpty()) { c.addMediaItems(picks.map { item(it) }); picks.forEach { original.add(it.id) } }
+    }
+
+    /** Radio de un artista: sus temas mezclados, y después sigue con parecidos. */
+    fun radio(artist: String) {
+        val ts = lib.state.value.tracks.filter { artist in it.artists }
+        play(ts, -1, true, "Radio de $artist")
     }
     fun moveToNext(q: Int) = moveInQueue(q, 0)
 
@@ -246,7 +314,7 @@ object Engine {
         val ids = (0 until c.mediaItemCount).joinToString(",") { c.getMediaItemAt(it).mediaId }
         prefs.edit {
             putString("queue", ids); putInt("index", c.currentMediaItemIndex); putLong("pos", c.currentPosition)
-            putString("original", original.joinToString(",")); putString("source", source); putBoolean("shuffle", shuffle)
+            putString("original", original.joinToString(",")); putString("source", source); putBoolean("shuffle", shuffle); putInt("manual", manual)
         }
     }
 

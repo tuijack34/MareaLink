@@ -29,6 +29,8 @@ class Library(private val ctx: Context) {
     private val _state = MutableStateFlow(Snapshot())
     val state: StateFlow<Snapshot> = _state
     private val byId = ConcurrentHashMap<Long, LocalTrack>()
+    private val byKey = ConcurrentHashMap<String, LocalTrack>()
+    fun byKey(key: String) = byKey[key]
     fun track(id: Long) = byId[id]
     fun track(mediaId: String?) = mediaId?.toLongOrNull()?.let { byId[it] }
 
@@ -66,6 +68,7 @@ class Library(private val ctx: Context) {
         // orden "natural" por nombre de archivo: así "01. …", "02. …" quedan en el orden de tu playlist
         val sorted = out.sortedWith(compareBy(NaturalOrder) { it.fileName })
         byId.clear(); sorted.forEach { byId[it.id] = it }
+        byKey.clear(); sorted.forEach { byKey[it.key] = it }
         val albums = sorted.groupBy { it.albumId }.map { (id, ts) ->
             val byNo = ts.sortedWith(compareBy<LocalTrack> { it.trackNo }.thenBy(NaturalOrder) { it.fileName })
             LocalAlbum(id, ts.first().album, ts.groupingBy { it.mainArtist }.eachCount().maxBy { it.value }.key, byNo)

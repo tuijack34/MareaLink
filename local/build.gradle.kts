@@ -22,8 +22,8 @@ android {
         applicationId = "uy.gero.marealocal"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "local-0.1.0"
+        versionCode = 2
+        versionName = "local-0.2.0"
     }
 
     val storePath = local("signing.storeFile")
@@ -77,6 +77,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("androidx.window:window:1.3.0")
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.glance:glance-material3:1.1.1")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-session:1.6.1")
     implementation("io.coil-kt.coil3:coil-compose:3.2.0")

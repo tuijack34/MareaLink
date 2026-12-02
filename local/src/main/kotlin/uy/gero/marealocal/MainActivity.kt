@@ -34,7 +34,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MareaTheme(accentIndex = 2, pureBlack = false) { Root() } }
+        setContent {
+            val set by LocalApp.instance.settings.state.collectAsState()
+            MareaTheme(accentIndex = set.accent, pureBlack = set.pureBlack) { Root() }
+        }
     }
 
     override fun onStop() { super.onStop(); Engine.saveState() }
@@ -67,7 +70,9 @@ private fun Root() {
     }
 
     val st by Engine.state.collectAsState()
-    BackHandler(enabled = vm.fullPlayerOpen || vm.stack.size > 1 || vm.sheetTrack != null) { vm.back() }
+    BackHandler(enabled = vm.fullPlayerOpen || vm.stack.size > 1 || vm.sheetTrack != null || vm.addTarget != null) { vm.back() }
+    val set by LocalApp.instance.settings.state.collectAsState()
+    val posture = rememberFoldPosture()
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(vm.message) { vm.message?.let { snack.showSnackbar(it); delay(100); vm.message = null } }
 
@@ -76,17 +81,32 @@ private fun Root() {
         snackbarHost = { SnackbarHost(snack) },
         contentWindowInsets = WindowInsets.safeDrawing,
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
-            val bottom = pad.calculateBottomPadding() + if (st.current != null) 90.dp else 16.dp
-            AnimatedContent(vm.stack.last(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { s ->
-                if (s is Screen.Root) LibraryRoot(vm, bottom) else DetailScreen(vm, s, bottom)
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+            // Fold abierto: biblioteca a la izquierda y lo que suena al costado
+            val canPane = maxWidth >= 600.dp && set.sidePane
+            val wide = canPane && st.current != null && !vm.paneMinimized
+            val paneW = if (posture.book) (maxWidth - posture.hingeEnd - 12.dp) else (maxWidth * 0.42f).coerceIn(330.dp, 480.dp)
+            Row(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    val bottom = pad.calculateBottomPadding() + if (st.current != null && !wide) 90.dp else 16.dp
+                    AnimatedContent(vm.stack.last(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { s ->
+                        if (s is Screen.Root) LibraryRoot(vm, bottom) else DetailScreen(vm, s, bottom)
+                    }
+                    if (!wide) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pad.calculateBottomPadding())) {
+                        MiniPlayer(st, vm, onExpand = { if (canPane) vm.paneMinimized = false else vm.fullPlayerOpen = true })
+                    }
+                }
+                if (wide) NowPlayingPane(st, vm, Modifier.width(paneW).fillMaxHeight().padding(start = 4.dp, end = 12.dp, bottom = pad.calculateBottomPadding() + 12.dp))
             }
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pad.calculateBottomPadding())) { MiniPlayer(st, vm) }
         }
     }
-    AnimatedVisibility(vm.fullPlayerOpen && st.current != null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+    AnimatedVisibility(posture.tabletop && st.current != null, enter = fadeIn(), exit = fadeOut()) { TabletopPlayer(st, vm, posture) }
+    AnimatedVisibility(vm.fullPlayerOpen && st.current != null && !posture.tabletop, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         FullPlayer(st, vm)
     }
     vm.sheetTrack?.let { TrackSheet(it, vm) }
+    vm.addTarget?.let { AddToPlaylistSheet(vm, it) }
+    vm.newPlaylistFor?.let { NewPlaylistDialog(vm, it) }
+    vm.playlistMenu?.let { PlaylistMenu(vm, it) }
     if (vm.settingsOpen) SettingsSheet(vm)
 }

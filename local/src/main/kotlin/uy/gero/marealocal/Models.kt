@@ -23,6 +23,8 @@ data class LocalTrack(
     val mediaId: String get() = id.toString()
     val durationSec: Int get() = (durationMs / 1000).toInt()
     val isFlac: Boolean get() = mime.contains("flac", true) || fileName.endsWith(".flac", true)
+    /** Identifica el archivo aunque Android le cambie el id al volver a indexar (carpeta + nombre). */
+    val key: String get() = folder + fileName
 }
 
 data class LocalAlbum(val id: Long, val title: String, val artist: String, val tracks: List<LocalTrack>, val year: Int? = null)

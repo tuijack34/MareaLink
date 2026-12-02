@@ -93,8 +93,11 @@ Una segunda app, aparte, con la misma pinta: reproduce la música que tengas en 
 - Lee la biblioteca de Android: temas, artistas, álbumes y carpetas, con buscador. "Orden del archivo" respeta la numeración ("01. …", "02. …").
 - Muestra la calidad real del archivo (por ejemplo 24-bit · 96 kHz), sacada de la cabecera del FLAC.
 - Letra sincronizada: primero la que trae el archivo en sus etiquetas, si no, LRCLIB.
-- Cola con arrastrar para reordenar, aleatorio real, repetir, temporizador, notificación y pantalla bloqueada.
-- Fold abierto: portada a la izquierda, letra/cola a la derecha; deslizá a la izquierda para letra | cola en columnas.
+- Inicio (ancladas, escuchado hace poco, álbumes para volver a escuchar, tus artistas), Me gusta (corazón o doble toque en la tapa), playlists propias que se pueden anclar, renombrar y buscar por dentro.
+- Cola estilo Spotify: "Agregar a la cola" va antes que el resto de la lista ("En tu cola"), arrastrar para reordenar, deslizar para quitar o subir; deslizar un tema de cualquier lista lo manda a continuación o a la cola. Sugeridas y "seguir con parecidos" cuando se termina.
+- Menú del tema (mantener apretado): me gusta, agregar a una playlist, a continuación, a la cola, ir al álbum o al artista, radio del artista, compartir el archivo, temporizador.
+- Fold abierto: biblioteca a la izquierda y el reproductor al costado (minimizable); reproductor grande con letra/cola y columnas; modo carpa al doblarlo a 90°.
+- Widget estilo One UI (vidrio, transparencia, colores), igual al de Marea Link.
 - Salida bit-perfect a un DAC USB (Android 14+, beta): le pide a Android que mande el audio sin mezclar ni cambiar la frecuencia. Depende de que el fabricante lo soporte; el estado se ve debajo del título.
 
 Se publica como `MareaLocal-x.y.z.apk` en Releases (tag `local-v…`).

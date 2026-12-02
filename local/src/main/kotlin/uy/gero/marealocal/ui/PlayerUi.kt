@@ -112,7 +112,13 @@ fun TitleBlock(t: LocalTrack, vm: LocalVm) {
             Text(t.album, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.open(Screen.Album(t.albumId)) })
         }
-        IconButton(onClick = { vm.sheetTrack = t }) { Icon(Icons.Default.MoreVert, "Más opciones") }
+        IconButton(onClick = { vm.addTarget = listOf(t) }) { Icon(Icons.Default.LibraryAdd, "Agregar a una playlist") }
+        val cs by vm.colls.state.collectAsState()
+        val liked = t.key in cs.likedSet
+        IconButton(onClick = { vm.toggleLike(t) }) {
+            Icon(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Quitar de Me gusta" else "Me gusta", tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        }
+        IconButton(onClick = { vm.sheetPlaylist = null; vm.sheetTrack = t }) { Icon(Icons.Default.MoreVert, "Más opciones") }
     }
 }
 
@@ -205,13 +211,20 @@ fun QueueView(st: PlayerState, vm: LocalVm, modifier: Modifier = Modifier) {
     var rowH by remember { mutableFloatStateOf(1f) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp)) {
                 Text("A continuación", style = MaterialTheme.typography.titleMedium)
                 Text(listOfNotNull(st.source?.let { "Desde: $it" }, "${upNext.size} temas").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row {
+                    TextButton(onClick = { Engine.suggest(); vm.message = "Agregué temas parecidos al final" }) { Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Sugeridas") }
+                    if (upNext.isNotEmpty()) TextButton(onClick = { Engine.clearQueue() }) { Text("Vaciar") }
+                }
             }
         }
-        if (upNext.isEmpty()) item { Text("No hay nada más en la cola.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
-        items(upNext.size, key = { keys[it] }) { pos ->
+        if (upNext.isEmpty()) item { Text("No hay nada más en la cola. Tocá \"Sugeridas\" para seguir escuchando.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp)) }
+        val manual = st.manualCount.coerceAtMost(upNext.size)
+
+        @Composable
+        fun androidx.compose.foundation.lazy.LazyItemScope.row(pos: Int) {
             val t = upNext[pos]
             val key = keys[pos]
             val dragging = dragKey == key
@@ -251,21 +264,30 @@ fun QueueView(st: PlayerState, vm: LocalVm, modifier: Modifier = Modifier) {
                 )
             }
         }
+        if (manual > 0) {
+            item(key = "g1") { GroupLabel("En tu cola") }
+            items(manual, key = { keys[it] }) { pos -> row(pos) }
+            if (upNext.size > manual) item(key = "g2") { GroupLabel(st.source?.let { "Después, de: $it" } ?: "Después") }
+        }
+        items(upNext.size - manual, key = { keys[manual + it] }) { i -> row(manual + i) }
     }
 }
+
+@Composable
+private fun GroupLabel(text: String) = Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 2.dp))
 
 // ---------- Mini reproductor ----------
 
 @Composable
-fun MiniPlayer(st: PlayerState, vm: LocalVm, modifier: Modifier = Modifier) {
+fun MiniPlayer(st: PlayerState, vm: LocalVm, modifier: Modifier = Modifier, onExpand: () -> Unit = { vm.fullPlayerOpen = true }) {
     val t = st.current ?: return
     val cover = rememberCover(t)
-    val accent = rememberCoverColor(cover, true, MaterialTheme.colorScheme.primary)
+    val accent = rememberCoverColor(cover, LocalApp.instance.settings.state.collectAsState().value.coverColors, MaterialTheme.colorScheme.primary)
     val pos by Engine.position.collectAsState()
     Box(
         modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).clip(RoundedCornerShape(22.dp))
             .background(androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainerHigh, accent, 0.22f))
-            .clickable { vm.fullPlayerOpen = true }
+            .clickable { onExpand() }
             .swipeHorizontal(onSwipeLeft = { Engine.next() }, onSwipeRight = { Engine.previous() }),
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +314,7 @@ fun MiniPlayer(st: PlayerState, vm: LocalVm, modifier: Modifier = Modifier) {
 fun FullPlayer(st: PlayerState, vm: LocalVm) {
     val t = st.current ?: run { vm.fullPlayerOpen = false; return }
     val cover = rememberCover(t)
-    val accent = rememberCoverColor(cover, true, MaterialTheme.colorScheme.primary)
+    val accent = rememberCoverColor(cover, LocalApp.instance.settings.state.collectAsState().value.coverColors, MaterialTheme.colorScheme.primary)
     var tab by rememberSaveable { mutableStateOf(PTab.NOW) }
     var columns by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -363,7 +385,7 @@ private fun WidePlayer(t: LocalTrack, st: PlayerState, vm: LocalVm, accent: Colo
             }
         } else Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                GestureCover(Modifier.fillMaxWidth().widthIn(max = 520.dp).aspectRatio(1f).weight(1f, fill = false), onNext = { Engine.next() }, onPrevious = { Engine.previous() }, onLongPress = { vm.sheetTrack = t }) {
+                GestureCover(Modifier.fillMaxWidth().widthIn(max = 520.dp).aspectRatio(1f).weight(1f, fill = false), onNext = { Engine.next() }, onPrevious = { Engine.previous() }, onLongPress = { vm.sheetPlaylist = null; vm.sheetTrack = t }, onDoubleTap = { vm.colls.like(t) }) {
                     BreathingCover(t, st.isPlaying, Modifier.fillMaxSize())
                 }
                 Spacer(Modifier.height(20.dp))
@@ -400,7 +422,7 @@ private fun ColumnScope.CompactPlayer(t: LocalTrack, st: PlayerState, vm: LocalV
         AnimatedContent(cur, label = "tab") { c ->
             when (c) {
                 PTab.NOW -> Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                    GestureCover(Modifier.fillMaxWidth().aspectRatio(1f), onNext = { Engine.next() }, onPrevious = { Engine.previous() }, onLongPress = { vm.sheetTrack = t }) {
+                    GestureCover(Modifier.fillMaxWidth().aspectRatio(1f), onNext = { Engine.next() }, onPrevious = { Engine.previous() }, onLongPress = { vm.sheetPlaylist = null; vm.sheetTrack = t }, onDoubleTap = { vm.colls.like(t) }) {
                         BreathingCover(t, st.isPlaying, Modifier.fillMaxSize())
                     }
                 }
@@ -456,12 +478,23 @@ fun TrackSheet(t: LocalTrack, vm: LocalVm) {
         fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, action: () -> Unit) =
             ListItem(headlineContent = { Text(text) }, leadingContent = { Icon(icon, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { action(); vm.sheetTrack = null })
+        val cs by vm.colls.state.collectAsState()
+        val liked = t.key in cs.likedSet
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        item(if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (liked) "Quitar de Me gusta" else "Me gusta") { vm.toggleLike(t) }
+        item(Icons.Default.LibraryAdd, "Agregar a una playlist") { vm.addTarget = listOf(t) }
+        vm.sheetPlaylist?.let { pid ->
+            if (pid == "liked") { if (liked) item(Icons.Default.RemoveCircleOutline, "Quitar de Me gusta") { vm.toggleLike(t) } }
+            else item(Icons.Default.RemoveCircleOutline, "Quitar de esta playlist") { vm.colls.removeFrom(pid, t); vm.message = "Quitado de la playlist" }
+        }
         if (st.current?.id != t.id) {
             item(Icons.Default.PlaylistPlay, "Reproducir a continuación") { Engine.playNext(t); vm.message = "Suena a continuación" }
             item(Icons.Default.AddToQueue, "Agregar a la cola") { Engine.addToQueue(t); vm.message = "Agregado a la cola" }
         }
         item(Icons.Default.Album, "Ir al álbum: ${t.album}") { vm.open(Screen.Album(t.albumId)) }
         t.artists.forEach { a -> item(Icons.Default.Person, "Ir a $a") { vm.open(Screen.Artist(a)) } }
+        item(Icons.Default.Radio, "Radio de ${t.mainArtist}") { Engine.radio(t.mainArtist) }
+        item(Icons.Default.Share, "Compartir") { vm.share(ctx, t) }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -471,24 +504,48 @@ fun TrackSheet(t: LocalTrack, vm: LocalVm) {
 @Composable
 fun SettingsSheet(vm: LocalVm) {
     val prefs = LocalApp.instance.prefs
+    val store = LocalApp.instance.settings
+    val set by store.state.collectAsState()
     var bitPerfect by remember { mutableStateOf(prefs.getBoolean("bitPerfect", true)) }
     val status by BitPerfect.status.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     ModalBottomSheet(onDismissRequest = { vm.settingsOpen = false }) {
-        Text("Ajustes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        ListItem(
-            headlineContent = { Text("Salida bit-perfect al DAC USB") },
-            supportingContent = { Text("Android 14+: el DAC recibe el archivo sin mezclar ni cambiar la frecuencia. Si ves cortes o no suena, apagalo.") },
-            trailingContent = { Switch(bitPerfect, { bitPerfect = it; prefs.edit().putBoolean("bitPerfect", it).apply(); vm.message = "Se aplica desde el próximo tema" }) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
-        status?.let { Text("Ahora: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp)) }
-        ListItem(
-            headlineContent = { Text("Volver a leer la música") },
-            supportingContent = { Text("Si agregaste o borraste archivos") },
-            leadingContent = { Icon(Icons.Default.Refresh, null) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable { vm.rescan(); vm.settingsOpen = false },
-        )
-        Spacer(Modifier.height(24.dp))
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Ajustes", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Text("Color", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Accents.forEachIndexed { i, (name, c) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { store.update { it.copy(accent = i) } }.padding(6.dp)) {
+                        Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c), contentAlignment = Alignment.Center) {
+                            if (set.accent == i) Icon(Icons.Default.Check, null, tint = Color.Black)
+                        }
+                        Text(name, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+            @Composable fun sw(title: String, sub: String?, v: Boolean, on: (Boolean) -> Unit) = ListItem(
+                headlineContent = { Text(title) }, supportingContent = sub?.let { { Text(it) } },
+                trailingContent = { Switch(v, on) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable { on(!v) },
+            )
+            sw("Negro puro", "Fondo totalmente negro (ahorra batería en la pantalla del Fold)", set.pureBlack) { v -> store.update { it.copy(pureBlack = v) } }
+            sw("Colores de la tapa", "El reproductor toma el color de la portada", set.coverColors) { v -> store.update { it.copy(coverColors = v) } }
+            sw("Seguir con temas parecidos", "Cuando se termina la cola, agrega temas de los mismos artistas, tus me gusta y la misma carpeta", set.autoSuggestions) { v -> store.update { it.copy(autoSuggestions = v) } }
+            sw("Reproductor al costado (Fold abierto)", "Biblioteca a la izquierda y lo que suena a la derecha", set.sidePane) { v -> store.update { it.copy(sidePane = v) } }
+            sw("Salida bit-perfect al DAC USB", "Android 14+: el DAC recibe el archivo sin mezclar ni cambiar la frecuencia. Mientras suena se silencian las notificaciones. Si ves cortes, apagalo.", bitPerfect) { v ->
+                bitPerfect = v; prefs.edit().putBoolean("bitPerfect", v).apply(); vm.message = "Se aplica desde el próximo tema"
+            }
+            status?.let { Text("Ahora: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp)) }
+            ListItem(
+                headlineContent = { Text("Personalizar el widget") }, supportingContent = { Text("Vidrio, transparencia, colores y tamaño del texto") },
+                leadingContent = { Icon(Icons.Default.Widgets, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { ctx.startActivity(android.content.Intent(ctx, uy.gero.marealocal.widget.WidgetConfigActivity::class.java)); vm.settingsOpen = false },
+            )
+            ListItem(
+                headlineContent = { Text("Volver a leer la música") }, supportingContent = { Text("Si agregaste o borraste archivos") },
+                leadingContent = { Icon(Icons.Default.Refresh, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { vm.rescan(); vm.settingsOpen = false },
+            )
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }

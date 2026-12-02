@@ -16,16 +16,26 @@ sealed interface Screen {
     data class Album(val id: Long) : Screen
     data class Artist(val name: String) : Screen
     data class Folder(val path: String) : Screen
+    data class Playlist(val id: String) : Screen
+    data object Liked : Screen
 }
 
-enum class LibTab(val label: String) { TEMAS("Temas"), ARTISTAS("Artistas"), ALBUMES("Álbumes"), CARPETAS("Carpetas") }
+enum class LibTab(val label: String) { INICIO("Inicio"), PLAYLISTS("Playlists"), TEMAS("Temas"), ARTISTAS("Artistas"), ALBUMES("Álbumes"), CARPETAS("Carpetas") }
 
 enum class Sort(val label: String) { ARCHIVO("Orden del archivo"), AZ("Título A-Z"), ARTISTA("Artista"), RECIENTES("Agregados hace poco") }
 
 class LocalVm : ViewModel() {
     val lib = LocalApp.instance.library
     val stack = mutableStateListOf<Screen>(Screen.Root)
-    var tab by mutableStateOf(LibTab.TEMAS)
+    var tab by mutableStateOf(LibTab.INICIO)
+    val colls = LocalApp.instance.collections
+    /** Temas para "Agregar a una playlist" (abre la hoja de elegir playlist). */
+    var addTarget by mutableStateOf<List<LocalTrack>?>(null)
+    /** Si el menú del tema se abrió dentro de una playlist: para ofrecer "Quitar de esta playlist". */
+    var sheetPlaylist by mutableStateOf<String?>(null)
+    var playlistMenu by mutableStateOf<String?>(null)
+    var paneMinimized by mutableStateOf(false)
+    var newPlaylistFor by mutableStateOf<List<LocalTrack>?>(null)
     var query by mutableStateOf("")
     var sort by mutableStateOf(Sort.entries.getOrElse(LocalApp.instance.prefs.getInt("sort", 0)) { Sort.ARCHIVO })
         private set
@@ -57,9 +67,31 @@ class LocalVm : ViewModel() {
     fun open(s: Screen) { stack.add(s); fullPlayerOpen = false }
     fun back(): Boolean {
         if (sheetTrack != null) { sheetTrack = null; return true }
+        if (addTarget != null) { addTarget = null; return true }
         if (fullPlayerOpen) { fullPlayerOpen = false; return true }
         if (stack.size > 1) { stack.removeAt(stack.lastIndex); return true }
         return false
+    }
+
+    fun toggleLike(t: LocalTrack) { message = if (colls.toggleLike(t)) "Agregado a Me gusta" else "Quitado de Me gusta" }
+
+    fun addToPlaylist(id: String, tracks: List<LocalTrack>) {
+        val name = colls.state.value.playlists.firstOrNull { it.id == id }?.name ?: "la playlist"
+        val n = colls.addTo(id, tracks)
+        message = when {
+            n == 0 -> "Ya estaba en $name"
+            n == 1 -> "Agregado a $name"
+            else -> "$n temas agregados a $name"
+        }
+    }
+
+    fun share(ctx: android.content.Context, t: LocalTrack) {
+        val i = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType(t.mime.ifBlank { "audio/*" })
+            .putExtra(android.content.Intent.EXTRA_STREAM, t.uri)
+            .putExtra(android.content.Intent.EXTRA_TEXT, "${t.title} — ${t.artistLine}")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(android.content.Intent.createChooser(i, "Compartir \"${t.title}\"").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun sorted(list: List<LocalTrack>): List<LocalTrack> = when (sort) {
