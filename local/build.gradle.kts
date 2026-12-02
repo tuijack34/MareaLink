@@ -22,8 +22,8 @@ android {
         applicationId = "uy.gero.marealocal"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "local-0.2.6"
+        versionCode = 9
+        versionName = "local-0.2.7"
     }
 
     val storePath = local("signing.storeFile")

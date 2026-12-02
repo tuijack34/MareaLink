@@ -16,6 +16,7 @@ class LocalApp : Application() {
         collections = Collections(this)
         settings = SettingsStore(prefs)
         Engine.init(this)
+        OutputInfo.start(this)
     }
 
     companion object { lateinit var instance: LocalApp; private set }

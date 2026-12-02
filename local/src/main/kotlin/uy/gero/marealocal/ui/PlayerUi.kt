@@ -137,11 +137,19 @@ fun QualityLine(t: LocalTrack) {
             if (i?.lossless == false) { Spacer(Modifier.width(6.dp)); QualityBadge("CON PÉRDIDA", warn = true) }
             if (i != null && i.quality.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(i.quality, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        out?.let {
+        val o by uy.gero.marealocal.OutputInfo.output.collectAsState()
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val askBt = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { uy.gero.marealocal.OutputInfo.refresh() }
+        // con DAC USB se ve el estado del bit-perfect; si no, por dónde sale (y el códec Bluetooth si se puede)
+        val line = if (o?.kind == uy.gero.marealocal.OutputInfo.Output.Kind.USB) out?.let { (if (bp) "✓ " else "") + it } else o?.label
+        line?.let {
             Text(
-                (if (bp) "✓ " else "") + it, style = MaterialTheme.typography.labelSmall,
-                color = if (bp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                it, style = MaterialTheme.typography.labelSmall,
+                color = if (bp && o?.kind == uy.gero.marealocal.OutputInfo.Output.Kind.USB) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp).then(
+                    if (o?.needsPermission == true && android.os.Build.VERSION.SDK_INT >= 31) Modifier.clickable { askBt.launch(android.Manifest.permission.BLUETOOTH_CONNECT) } else Modifier,
+                ),
             )
         }
     }
