@@ -64,7 +64,7 @@ jobs:
         run: |
           chmod +x gradlew
           # Maven Central a veces corta con "429 Too Many Requests": reintentamos
-          ./gradlew assembleRelease --no-daemon || (sleep 60 && ./gradlew assembleRelease --no-daemon) || (sleep 120 && ./gradlew assembleRelease --no-daemon)
+          ./gradlew :app:assembleRelease --no-daemon || (sleep 60 && ./gradlew :app:assembleRelease --no-daemon) || (sleep 120 && ./gradlew :app:assembleRelease --no-daemon)
           mv app/build/outputs/apk/release/app-release.apk "MareaLink-${{ steps.ver.outputs.tag }}.apk"
 
       - uses: actions/setup-dotnet@v4

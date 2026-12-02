@@ -1,0 +1,18 @@
+package uy.gero.marealocal
+
+import android.app.Application
+import android.content.Context
+
+class LocalApp : Application() {
+    lateinit var library: Library; private set
+    val prefs by lazy { getSharedPreferences("local", Context.MODE_PRIVATE) }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        library = Library(this)
+        Engine.init(this)
+    }
+
+    companion object { lateinit var instance: LocalApp; private set }
+}

@@ -86,6 +86,19 @@ Con **Marea PC** (Windows 10/11) podés manejar desde Marea el TIDAL de escritor
 
 Funciona con lo que Windows expone de cualquier reproductor (los mismos controles que las teclas multimedia), así que la cola y elegir temas siguen siendo los de TIDAL de escritorio. Los dos tienen que estar en la misma red.
 
+## Marea Local (tus archivos, sin TIDAL)
+
+Una segunda app, aparte, con la misma pinta: reproduce la música que tengas en el teléfono (FLAC, MP3, etc.). No usa TIDAL, ni cuenta, ni internet (salvo para buscar letras en LRCLIB).
+
+- Lee la biblioteca de Android: temas, artistas, álbumes y carpetas, con buscador. "Orden del archivo" respeta la numeración ("01. …", "02. …").
+- Muestra la calidad real del archivo (por ejemplo 24-bit · 96 kHz), sacada de la cabecera del FLAC.
+- Letra sincronizada: primero la que trae el archivo en sus etiquetas, si no, LRCLIB.
+- Cola con arrastrar para reordenar, aleatorio real, repetir, temporizador, notificación y pantalla bloqueada.
+- Fold abierto: portada a la izquierda, letra/cola a la derecha; deslizá a la izquierda para letra | cola en columnas.
+- Salida bit-perfect a un DAC USB (Android 14+, beta): le pide a Android que mande el audio sin mezclar ni cambiar la frecuencia. Depende de que el fabricante lo soporte; el estado se ve debajo del título.
+
+Se publica como `MareaLocal-x.y.z.apk` en Releases (tag `local-v…`).
+
 ## Compilarlo vos
 
 Necesitás JDK 21 y el SDK de Android (lo más fácil: [Android Studio](https://developer.android.com/studio)).
