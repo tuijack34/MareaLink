@@ -130,11 +130,12 @@ fun QualityLine(t: LocalTrack) {
     val bp by BitPerfect.active.collectAsState()
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            QualityBadge(if (t.isFlac) "FLAC" else t.fileName.substringAfterLast('.', "").uppercase(), highlight = t.isFlac)
-            info?.let { i ->
-                if (i.hiRes) { Spacer(Modifier.width(6.dp)); QualityBadge("HI-RES", highlight = true) }
-                if (i.quality.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(i.quality, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
+            val i = info
+            val codec = i?.codec ?: if (t.isFlac) "FLAC" else t.fileName.substringAfterLast('.', "").uppercase()
+            QualityBadge(codec, highlight = i?.lossless == true)
+            if (i?.hiRes == true) { Spacer(Modifier.width(6.dp)); QualityBadge("HI-RES", highlight = true) }
+            if (i?.lossless == false) { Spacer(Modifier.width(6.dp)); QualityBadge("CON PÉRDIDA", warn = true) }
+            if (i != null && i.quality.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(i.quality, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         out?.let {
             Text(
@@ -539,6 +540,11 @@ fun SettingsSheet(vm: LocalVm) {
                 headlineContent = { Text("Personalizar el widget") }, supportingContent = { Text("Vidrio, transparencia, colores y tamaño del texto") },
                 leadingContent = { Icon(Icons.Default.Widgets, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { ctx.startActivity(android.content.Intent(ctx, uy.gero.marealocal.widget.WidgetConfigActivity::class.java)); vm.settingsOpen = false },
+            )
+            ListItem(
+                headlineContent = { Text("Revisar la calidad") }, supportingContent = { Text("Lista de los temas que no están sin pérdida (AAC, MP3, Dolby Atmos…), para volver a bajarlos") },
+                leadingContent = { Icon(Icons.Default.GraphicEq, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { vm.open(Screen.Lossy); vm.settingsOpen = false },
             )
             ListItem(
                 headlineContent = { Text("Volver a leer la música") }, supportingContent = { Text("Si agregaste o borraste archivos") },

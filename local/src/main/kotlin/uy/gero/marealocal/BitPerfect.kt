@@ -50,7 +50,7 @@ object BitPerfect {
         }
         val ok = runCatching { am.setPreferredMixerAttributes(media, dev, pick) }.getOrDefault(false)
         lastDevice = dev
-        set(if (ok) "Bit-perfect · $bits-bit / ${"%.1f".format(rate / 1000f).removeSuffix(".0")} kHz → ${dev.productName}" else "Android rechazó el modo bit-perfect para ${dev.productName}", ok)
+        set(if (ok) "Bit-perfect · ${if (bits > 0) "$bits-bit / " else ""}${"%.1f".format(rate / 1000f).removeSuffix(".0")} kHz → ${dev.productName}" else "Android rechazó el modo bit-perfect para ${dev.productName}", ok)
     }
 
     private fun clear(am: AudioManager) {

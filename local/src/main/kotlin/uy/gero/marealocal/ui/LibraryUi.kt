@@ -318,6 +318,7 @@ fun DetailScreen(vm: LocalVm, screen: Screen, bottomPad: Dp) {
             is Screen.Artist -> snap.artists.firstOrNull { it.name == screen.name }?.let { Detail(it.name, "Artista", it.tracks) }
             is Screen.Folder -> snap.folders.firstOrNull { it.path == screen.path }?.let { Detail(it.name, it.path, it.tracks) }
             is Screen.Playlist -> cs.playlists.firstOrNull { it.id == screen.id }?.let { p -> Detail(p.name, "Playlist", p.keys.mapNotNull { vm.lib.byKey(it) }, playlist = p) }
+            Screen.Lossy -> null
             Screen.Liked -> Detail("Me gusta", "Playlist", cs.liked.mapNotNull { vm.lib.byKey(it) }, liked = true)
             Screen.Root -> null
         } ?: Detail("", "", emptyList())
@@ -468,6 +469,57 @@ fun PlaylistMenu(vm: LocalVm, id: String) {
             opt(Icons.Default.Edit, "Renombrar") { renaming = true }
             opt(Icons.Default.Delete, "Borrar playlist") { deleting = true }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Temas que no están sin pérdida: AAC, MP3, Dolby Atmos… con su calidad, para saber cuáles volver a bajar. */
+@Composable
+fun LossyScreen(vm: LocalVm, bottomPad: Dp) {
+    val st by Engine.state.collectAsState()
+    var progress by remember { mutableStateOf(0 to 0) }
+    var result by remember { mutableStateOf<List<Pair<LocalTrack, uy.gero.marealocal.FileInfo>>?>(null) }
+    LaunchedEffect(Unit) { result = vm.lib.lossy { i, n -> progress = i to n } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+            }
+            Text("Calidad", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 20.dp))
+            val r = result
+            Text(
+                when {
+                    r == null -> "Revisando ${progress.first} de ${progress.second} archivos que no son FLAC…"
+                    r.isEmpty() -> "Todo tu música está sin pérdida (FLAC o ALAC)."
+                    else -> "${r.size} temas con pérdida. El resto está en FLAC o ALAC."
+                },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+            if (r == null) LinearProgressIndicator(progress = { if (progress.second > 0) progress.first / progress.second.toFloat() else 0f }, modifier = Modifier.fillMaxWidth().padding(20.dp))
+            if (!r.isNullOrEmpty()) {
+                val counts = r.groupingBy { it.second.codec }.eachCount().entries.sortedByDescending { it.value }.joinToString(" · ") { "${it.key}: ${it.value}" }
+                Text(counts, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp))
+                PlayButtons({ Engine.play(r.map { it.first }, 0, false, "Temas con pérdida") }, { Engine.play(r.map { it.first }, -1, true, "Temas con pérdida") })
+            }
+        }
+        result?.let { r ->
+            itemsIndexed(r, key = { _, p -> p.first.id }) { i, (t, inf) ->
+                Row(
+                    Modifier.fillMaxWidth().combinedClickable(onClick = { Engine.play(r.map { it.first }, i, false, "Temas con pérdida") }, onLongClick = { vm.sheetPlaylist = null; vm.sheetTrack = t })
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(t, Modifier.size(50.dp)); Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (st.current?.id == t.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        Text("${t.artistLine} · ${t.fileName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        QualityBadge(inf.codec, warn = inf.lossless == false)
+                        if (inf.quality.isNotBlank()) Text(inf.quality, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }

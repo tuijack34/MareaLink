@@ -90,7 +90,67 @@ class Library(private val ctx: Context) {
 
     suspend fun info(t: LocalTrack): FileInfo? = infoCache[t.id] ?: withContext(Dispatchers.IO) {
         val r = if (t.isFlac) FlacReader.read(ctx, t.uri, wantPicture = false)?.info else null
-        (r ?: FileInfo(0, 0, 0, null)).also { infoCache[t.id] = it }
+        (r ?: probe(t)).also { infoCache[t.id] = it }
+    }
+
+    /**
+     * Para lo que no es FLAC (M4A, MP3…): le pregunta a Android qué códec tiene adentro.
+     * Un .m4a puede ser AAC (con pérdida), ALAC (sin pérdida) o Dolby Atmos.
+     */
+    private fun probe(t: LocalTrack): FileInfo {
+        val ex = android.media.MediaExtractor()
+        return try {
+            ex.setDataSource(ctx, t.uri, null)
+            val f = (0 until ex.trackCount).map { ex.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
+                ?: return FileInfo(0, 0, 0, null, codec = ext(t), lossless = null)
+            val mime = f.getString(android.media.MediaFormat.KEY_MIME).orEmpty().lowercase()
+            fun int(k: String) = if (f.containsKey(k)) runCatching { f.getInteger(k) }.getOrDefault(0) else 0
+            val rate = int(android.media.MediaFormat.KEY_SAMPLE_RATE)
+            val ch = int(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+            val kbps = (int(android.media.MediaFormat.KEY_BIT_RATE) / 1000).takeIf { it > 0 }
+                ?: if (t.durationMs > 0) (t.size * 8 / t.durationMs).toInt() else 0
+            val (codec, lossless) = when {
+                mime.contains("alac") -> "ALAC" to true
+                mime.contains("flac") -> "FLAC" to true
+                mime.contains("raw") || mime.contains("wav") -> "WAV" to true
+                mime.contains("eac3") || mime.contains("ac4") || mime.contains("ac3") -> "Dolby Atmos" to false
+                mime.contains("mp4a") || mime.contains("aac") -> "AAC" to false
+                mime.contains("mpeg") -> "MP3" to false
+                mime.contains("opus") -> "Opus" to false
+                mime.contains("vorbis") -> "Vorbis" to false
+                else -> ext(t) to null
+            }
+            val bits = if (codec == "ALAC") alacBits(f) else if (lossless == true) 16 else 0
+            FileInfo(rate, bits, ch, null, codec = codec, lossless = lossless, kbps = kbps)
+        } catch (e: Exception) {
+            FileInfo(0, 0, 0, null, codec = ext(t), lossless = null)
+        } finally { ex.release() }
+    }
+
+    private fun ext(t: LocalTrack) = t.fileName.substringAfterLast('.', "").uppercase().ifBlank { "?" }
+
+    /** Bits del ALAC: vienen en su configuración (la "cookie"), 5 bytes después del inicio. */
+    private fun alacBits(f: android.media.MediaFormat): Int = runCatching {
+        val b = f.getByteBuffer("csd-0") ?: return 16
+        val a = ByteArray(b.remaining()); b.duplicate().get(a)
+        // a veces viene con la cabecera del átomo ("....alac" + 4 bytes de versión) delante
+        // la configuración son 24 bytes; delante puede venir versión/flags (4) o la cabecera entera del átomo (12)
+        val off = when {
+            a.size >= 36 && String(a, 4, 4, Charsets.US_ASCII) == "alac" -> 12
+            a.size == 28 -> 4
+            else -> 0
+        }
+        a[off + 5].toInt().takeIf { it in 8..32 } ?: 16
+    }.getOrDefault(16)
+
+    /** Temas que no están en calidad sin pérdida (para volver a bajarlos). */
+    suspend fun lossy(onProgress: (Int, Int) -> Unit = { _, _ -> }): List<Pair<LocalTrack, FileInfo>> {
+        val all = state.value.tracks.filter { !it.isFlac }
+        return all.mapIndexedNotNull { i, t ->
+            onProgress(i + 1, all.size)
+            val inf = info(t) ?: return@mapIndexedNotNull null
+            if (inf.lossless == true) null else t to inf
+        }
     }
 
     private val coverDir by lazy { File(ctx.cacheDir, "tapas").apply { mkdirs() } }

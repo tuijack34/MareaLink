@@ -90,7 +90,11 @@ private fun Root() {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val bottom = pad.calculateBottomPadding() + if (st.current != null && !wide) 90.dp else 16.dp
                     AnimatedContent(vm.stack.last(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { s ->
-                        if (s is Screen.Root) LibraryRoot(vm, bottom) else DetailScreen(vm, s, bottom)
+                        when (s) {
+                            is Screen.Root -> LibraryRoot(vm, bottom)
+                            is Screen.Lossy -> LossyScreen(vm, bottom)
+                            else -> DetailScreen(vm, s, bottom)
+                        }
                     }
                     if (!wide) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = pad.calculateBottomPadding())) {
                         MiniPlayer(st, vm, onExpand = { if (canPane) vm.paneMinimized = false else vm.fullPlayerOpen = true })

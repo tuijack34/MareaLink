@@ -54,7 +54,7 @@ object FlacReader {
             }
             if (last) break
         }
-        return Result(FileInfo(rate, bits, ch, lyrics), picture)
+        return Result(FileInfo(rate, bits, ch, lyrics, codec = "FLAC", lossless = true), picture)
     }
 
     private fun le32(b: ByteArray, o: Int) = (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8) or ((b[o + 2].toInt() and 0xff) shl 16) or ((b[o + 3].toInt() and 0xff) shl 24)

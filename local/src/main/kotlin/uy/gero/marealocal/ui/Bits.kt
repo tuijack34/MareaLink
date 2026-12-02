@@ -182,12 +182,13 @@ fun KeepScreenOnWhile(active: Boolean) {
 }
 
 @Composable
-fun QualityBadge(text: String, highlight: Boolean = false) {
+fun QualityBadge(text: String, highlight: Boolean = false, warn: Boolean = false) {
+    val c = when { warn -> MaterialTheme.colorScheme.error; highlight -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant }
     Text(
         text, style = MaterialTheme.typography.labelSmall,
-        color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = c,
         modifier = Modifier.clip(RoundedCornerShape(6.dp))
-            .background(if (highlight) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(if (warn || highlight) c.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 7.dp, vertical = 3.dp),
     )
 }

@@ -36,13 +36,25 @@ data class LocalFolder(val path: String, val tracks: List<LocalTrack>) {
 data class LyricLine(val timeMs: Long, val text: String)
 data class Lyrics(val plain: String?, val synced: List<LyricLine>?, val source: String)
 
-/** Lo que sale de leer el archivo: calidad real y lo que trae adentro (letra). */
-data class FileInfo(val sampleRate: Int, val bits: Int, val channels: Int, val lyrics: String?) {
-    val quality: String get() = buildString {
-        if (bits > 0) append("$bits-bit · ")
-        if (sampleRate > 0) append(if (sampleRate % 1000 == 0) "${sampleRate / 1000} kHz" else "%.1f kHz".format(sampleRate / 1000f))
-    }
-    val hiRes: Boolean get() = bits > 16 || sampleRate > 48000
+/** Lo que sale de leer el archivo: formato real, calidad y lo que trae adentro (letra). */
+data class FileInfo(
+    val sampleRate: Int,
+    val bits: Int,
+    val channels: Int,
+    val lyrics: String?,
+    /** FLAC, ALAC, AAC, MP3, Dolby Atmos… */
+    val codec: String = "FLAC",
+    /** null = no se pudo saber */
+    val lossless: Boolean? = true,
+    val kbps: Int = 0,
+) {
+    private val khz: String get() = if (sampleRate % 1000 == 0) "${sampleRate / 1000} kHz" else "%.1f kHz".format(sampleRate / 1000f)
+    val quality: String get() = listOfNotNull(
+        bits.takeIf { it > 0 && lossless == true }?.let { "$it-bit" },
+        kbps.takeIf { it > 0 && lossless != true }?.let { "$it kbps" },
+        sampleRate.takeIf { it > 0 }?.let { khz },
+    ).joinToString(" · ")
+    val hiRes: Boolean get() = lossless == true && (bits > 16 || sampleRate > 48000)
 }
 
 fun parseLrc(lrc: String): List<LyricLine> {

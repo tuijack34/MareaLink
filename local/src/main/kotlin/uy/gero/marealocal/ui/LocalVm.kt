@@ -18,6 +18,7 @@ sealed interface Screen {
     data class Folder(val path: String) : Screen
     data class Playlist(val id: String) : Screen
     data object Liked : Screen
+    data object Lossy : Screen
 }
 
 enum class LibTab(val label: String) { INICIO("Inicio"), PLAYLISTS("Playlists"), TEMAS("Temas"), ARTISTAS("Artistas"), ALBUMES("Álbumes"), CARPETAS("Carpetas") }
