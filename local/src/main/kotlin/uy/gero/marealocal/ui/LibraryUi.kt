@@ -140,6 +140,11 @@ fun LibraryRoot(vm: LocalVm, bottomPad: Dp) {
                     if (!snap.loaded) "Leyendo tu música…" else "${snap.tracks.size} temas · ${totalDuration(snap.tracks)}",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val notes = listOfNotNull(
+                    snap.ghosts.takeIf { it > 0 }?.let { "$it archivos borrados que Android seguía listando" },
+                    snap.hiddenDuplicates.takeIf { it > 0 }?.let { "$it repetidos ocultos (queda la mejor versión)" },
+                )
+                if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
             }
             IconButton(onClick = { vm.settingsOpen = true }) { Icon(Icons.Default.Settings, "Ajustes") }
         }

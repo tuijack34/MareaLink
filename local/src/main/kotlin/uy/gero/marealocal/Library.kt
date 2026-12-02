@@ -24,6 +24,10 @@ class Library(private val ctx: Context) {
         val artists: List<LocalArtist> = emptyList(),
         val folders: List<LocalFolder> = emptyList(),
         val loaded: Boolean = false,
+        /** Entradas de Android cuyo archivo ya no existe (borrado por cable o por otra app): no se muestran. */
+        val ghosts: Int = 0,
+        /** Mismo tema bajado dos veces: se muestra solo la mejor versión. */
+        val hiddenDuplicates: Int = 0,
     )
 
     private val _state = MutableStateFlow(Snapshot())
@@ -40,11 +44,17 @@ class Library(private val ctx: Context) {
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.MIME_TYPE, MediaStore.Audio.Media.SIZE,
+            @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA,
         )
+        val ghosts = ArrayList<String>()
+        val ghostTracks = HashSet<Long>()
         val sel = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000"
         ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, sel, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
+                // Android a veces sigue listando archivos que ya se borraron: si no está en disco, no va
+                val path = c.getString(12)
+                if (path != null && !File(path).exists()) { ghosts += path; ghostTracks += id }
                 val artistRaw = c.getString(2).orEmpty().takeIf { it != "<unknown>" }.orEmpty()
                 val artists = artistRaw.split(';', '/').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("Desconocido") }
                 val name = c.getString(7).orEmpty()
@@ -65,10 +75,20 @@ class Library(private val ctx: Context) {
                 )
             }
         }
+        // Si "faltan" más de la mitad, seguramente el teléfono no deja comprobar rutas: no filtramos nada
+        if (ghostTracks.size > out.size / 2) { ghosts.clear(); ghostTracks.clear() }
+        out.removeAll { it.id in ghostTracks }
+        // y le pedimos a Android que se dé cuenta de que no están, así los saca de su lista
+        if (ghosts.isNotEmpty()) runCatching { android.media.MediaScannerConnection.scanFile(ctx, ghosts.toTypedArray(), null, null) }
         // orden "natural" por nombre de archivo: así "01. …", "02. …" quedan en el orden de tu playlist
-        val sorted = out.sortedWith(compareBy(NaturalOrder) { it.fileName })
-        byId.clear(); sorted.forEach { byId[it.id] = it }
-        byKey.clear(); sorted.forEach { byKey[it.key] = it }
+        val everything = out.sortedWith(compareBy(NaturalOrder) { it.fileName })
+        byId.clear(); everything.forEach { byId[it.id] = it }
+        // mismo tema más de una vez (mismo título, artista y duración): queda el de mejor calidad
+        val keep = everything.groupBy { "${it.title.lowercase().trim()}|${it.mainArtist.lowercase().trim()}|${(it.durationMs + 1500) / 3000}" }
+            .values.map { g -> g.maxWith(compareBy<LocalTrack>({ if (it.isFlac) 1 else 0 }, { if (it.durationMs > 0) it.size * 1000 / it.durationMs else 0 })) }
+            .map { it.id }.toHashSet()
+        val sorted = everything.filter { it.id in keep }
+        byKey.clear(); everything.forEach { byKey[it.key] = it }
         val albums = sorted.groupBy { it.albumId }.map { (id, ts) ->
             val byNo = ts.sortedWith(compareBy<LocalTrack> { it.trackNo }.thenBy(NaturalOrder) { it.fileName })
             LocalAlbum(id, ts.first().album, ts.groupingBy { it.mainArtist }.eachCount().maxBy { it.value }.key, byNo)
@@ -80,7 +100,7 @@ class Library(private val ctx: Context) {
             LocalArtist(name, ts, albums.filter { it.id in ids && it.artist == name })
         }.sortedBy { it.name.lowercase() }
         val folders = sorted.groupBy { it.folder }.map { (p, ts) -> LocalFolder(p, ts) }.sortedBy { it.path.lowercase() }
-        val snap = Snapshot(sorted, albums, artists, folders, loaded = true)
+        val snap = Snapshot(sorted, albums, artists, folders, loaded = true, ghosts = ghosts.size, hiddenDuplicates = everything.size - sorted.size)
         _state.value = snap
         // con la lista ya completa: borrar las tapas de temas que ya no están
         if (sorted.isNotEmpty()) cleanCovers(snap)
