@@ -29,7 +29,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         BitPerfect.reset(this)
         // salida en coma flotante: un FLAC de 24 bits no se recorta a 16 al decodificarlo
-        val renderers = DefaultRenderersFactory(this).setEnableAudioFloatOutput(true)
+        val renderers = HiResRenderersFactory(this)
         val p = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
