@@ -93,6 +93,7 @@ private fun Root() {
                         when (s) {
                             is Screen.Root -> LibraryRoot(vm, bottom)
                             is Screen.Lossy -> LossyScreen(vm, bottom)
+                            is Screen.Duplicates -> DuplicatesScreen(vm, bottom)
                             else -> DetailScreen(vm, s, bottom)
                         }
                     }

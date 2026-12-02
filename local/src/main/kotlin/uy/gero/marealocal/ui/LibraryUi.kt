@@ -140,11 +140,7 @@ fun LibraryRoot(vm: LocalVm, bottomPad: Dp) {
                     if (!snap.loaded) "Leyendo tu música…" else "${snap.tracks.size} temas · ${totalDuration(snap.tracks)}",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val notes = listOfNotNull(
-                    snap.ghosts.takeIf { it > 0 }?.let { "$it archivos borrados que Android seguía listando" },
-                    snap.hiddenDuplicates.takeIf { it > 0 }?.let { "$it repetidos ocultos (queda la mejor versión)" },
-                )
-                if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                if (snap.ghosts > 0) Text("Ignoré ${snap.ghosts} archivos borrados que Android seguía listando", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
             }
             IconButton(onClick = { vm.settingsOpen = true }) { Icon(Icons.Default.Settings, "Ajustes") }
         }
@@ -247,6 +243,21 @@ private fun HomeTab(vm: LocalVm, bottomPad: Dp) {
     val rediscover = remember(snap) { snap.albums.filter { it.tracks.size > 2 }.shuffled().take(12) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
         item { PlayButtons({ Engine.play(snap.tracks, 0, false, "Mi música") }, { Engine.play(snap.tracks, -1, true, "Mi música") }) }
+        if (snap.extraCopies > 0) item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)).clickable { vm.open(Screen.Duplicates) }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.ContentCopy, null, tint = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("${snap.duplicates.size} temas repetidos", style = MaterialTheme.typography.titleSmall)
+                    Text("Tocá para ver cuál se queda y borrar las ${snap.extraCopies} copias de menor calidad", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Default.ChevronRight, null)
+            }
+        }
         if (cs.likedPinned || pinned.isNotEmpty()) item {
             Section("Ancladas")
             LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -323,7 +334,7 @@ fun DetailScreen(vm: LocalVm, screen: Screen, bottomPad: Dp) {
             is Screen.Artist -> snap.artists.firstOrNull { it.name == screen.name }?.let { Detail(it.name, "Artista", it.tracks) }
             is Screen.Folder -> snap.folders.firstOrNull { it.path == screen.path }?.let { Detail(it.name, it.path, it.tracks) }
             is Screen.Playlist -> cs.playlists.firstOrNull { it.id == screen.id }?.let { p -> Detail(p.name, "Playlist", p.keys.mapNotNull { vm.lib.byKey(it) }, playlist = p) }
-            Screen.Lossy -> null
+            Screen.Lossy, Screen.Duplicates -> null
             Screen.Liked -> Detail("Me gusta", "Playlist", cs.liked.mapNotNull { vm.lib.byKey(it) }, liked = true)
             Screen.Root -> null
         } ?: Detail("", "", emptyList())
@@ -525,6 +536,76 @@ fun LossyScreen(vm: LocalVm, bottomPad: Dp) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Temas repetidos: cuál se queda (el de mejor calidad) y cuáles se borran, con un botón para borrarlas todas. */
+@Composable
+fun DuplicatesScreen(vm: LocalVm, bottomPad: Dp) {
+    val snap by vm.lib.state.collectAsState()
+    val groups = snap.duplicates
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var pending by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            vm.colls.replaceKeys(pending)
+            vm.message = "Listo: borré las copias de menor calidad"
+            vm.rescan()
+        } else vm.message = "No se borró nada"
+        pending = emptyMap()
+    }
+    fun deleteAll() {
+        val extras = groups.flatMap { g -> g.extras.map { it to g.keep } }
+        if (extras.isEmpty()) return
+        if (android.os.Build.VERSION.SDK_INT < 30) { vm.message = "Tu Android no deja borrar desde la app: borralos con Mis archivos"; return }
+        pending = extras.associate { (e, k) -> e.key to k.key }
+        val req = android.provider.MediaStore.createDeleteRequest(ctx.contentResolver, extras.map { it.first.uri })
+        launcher.launch(androidx.activity.result.IntentSenderRequest.Builder(req.intentSender).build())
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+            }
+            Text("Repetidos", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = 20.dp))
+            if (groups.isEmpty()) Text("No tenés temas repetidos.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
+            else {
+                val mb = groups.sumOf { g -> g.extras.sumOf { it.size } } / (1024 * 1024)
+                Text(
+                    "${groups.size} temas están más de una vez. Se queda el de mejor calidad (el FLAC, o el de más kbps) y se borran las otras ${snap.extraCopies} copias ($mb MB). Lo que tenías en Me gusta o en playlists pasa a la copia que queda. Android te va a pedir confirmar.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                Button(onClick = { deleteAll() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Icon(Icons.Default.Delete, null); Spacer(Modifier.width(8.dp)); Text("Borrar las ${snap.extraCopies} copias de menor calidad")
+                }
+            }
+        }
+        items(groups, key = { it.keep.id }) { g ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(g.keep, Modifier.size(44.dp)); Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(g.keep.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(g.keep.artistLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                CopyLine(vm, g.keep, keep = true)
+                g.extras.forEach { CopyLine(vm, it, keep = false) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CopyLine(vm: LocalVm, t: LocalTrack, keep: Boolean) {
+    val ext = t.fileName.substringAfterLast('.', "").uppercase()
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        QualityBadge(if (keep) "SE QUEDA" else "SE BORRA", highlight = keep, warn = !keep)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text("$ext · ${vm.lib.kbps(t)} kbps · ${t.size / (1024 * 1024)} MB", style = MaterialTheme.typography.labelMedium)
+            Text(t.folder + t.fileName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

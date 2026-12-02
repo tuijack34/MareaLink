@@ -19,6 +19,7 @@ sealed interface Screen {
     data class Playlist(val id: String) : Screen
     data object Liked : Screen
     data object Lossy : Screen
+    data object Duplicates : Screen
 }
 
 enum class LibTab(val label: String) { INICIO("Inicio"), PLAYLISTS("Playlists"), TEMAS("Temas"), ARTISTAS("Artistas"), ALBUMES("Álbumes"), CARPETAS("Carpetas") }

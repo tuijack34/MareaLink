@@ -26,9 +26,13 @@ class Library(private val ctx: Context) {
         val loaded: Boolean = false,
         /** Entradas de Android cuyo archivo ya no existe (borrado por cable o por otra app): no se muestran. */
         val ghosts: Int = 0,
-        /** Mismo tema bajado dos veces: se muestra solo la mejor versión. */
-        val hiddenDuplicates: Int = 0,
-    )
+        /** Mismo tema más de una vez: cuál conviene dejar (el de mejor calidad) y cuáles sobran. */
+        val duplicates: List<DupGroup> = emptyList(),
+    ) {
+        val extraCopies: Int get() = duplicates.sumOf { it.extras.size }
+    }
+
+    data class DupGroup(val keep: LocalTrack, val extras: List<LocalTrack>)
 
     private val _state = MutableStateFlow(Snapshot())
     val state: StateFlow<Snapshot> = _state
@@ -83,11 +87,14 @@ class Library(private val ctx: Context) {
         // orden "natural" por nombre de archivo: así "01. …", "02. …" quedan en el orden de tu playlist
         val everything = out.sortedWith(compareBy(NaturalOrder) { it.fileName })
         byId.clear(); everything.forEach { byId[it.id] = it }
-        // mismo tema más de una vez (mismo título, artista y duración): queda el de mejor calidad
-        val keep = everything.groupBy { "${it.title.lowercase().trim()}|${it.mainArtist.lowercase().trim()}|${(it.durationMs + 1500) / 3000}" }
-            .values.map { g -> g.maxWith(compareBy<LocalTrack>({ if (it.isFlac) 1 else 0 }, { if (it.durationMs > 0) it.size * 1000 / it.durationMs else 0 })) }
-            .map { it.id }.toHashSet()
-        val sorted = everything.filter { it.id in keep }
+        // mismo tema más de una vez (mismo título, artista y duración): el de mejor calidad es el que conviene dejar
+        val dups = everything.groupBy { "${it.title.lowercase().trim()}|${it.mainArtist.lowercase().trim()}|${(it.durationMs + 1500) / 3000}" }
+            .values.filter { it.size > 1 }
+            .map { g ->
+                val best = g.maxWith(compareBy<LocalTrack>({ if (it.isFlac) 1 else 0 }, { kbps(it) }))
+                DupGroup(best, g - best)
+            }
+        val sorted = everything
         byKey.clear(); everything.forEach { byKey[it.key] = it }
         val albums = sorted.groupBy { it.albumId }.map { (id, ts) ->
             val byNo = ts.sortedWith(compareBy<LocalTrack> { it.trackNo }.thenBy(NaturalOrder) { it.fileName })
@@ -100,11 +107,14 @@ class Library(private val ctx: Context) {
             LocalArtist(name, ts, albums.filter { it.id in ids && it.artist == name })
         }.sortedBy { it.name.lowercase() }
         val folders = sorted.groupBy { it.folder }.map { (p, ts) -> LocalFolder(p, ts) }.sortedBy { it.path.lowercase() }
-        val snap = Snapshot(sorted, albums, artists, folders, loaded = true, ghosts = ghosts.size, hiddenDuplicates = everything.size - sorted.size)
+        val snap = Snapshot(sorted, albums, artists, folders, loaded = true, ghosts = ghosts.size, duplicates = dups)
         _state.value = snap
         // con la lista ya completa: borrar las tapas de temas que ya no están
         if (sorted.isNotEmpty()) cleanCovers(snap)
     }
+
+    /** Calidad aproximada sin abrir el archivo: tamaño / duración. */
+    fun kbps(t: LocalTrack): Long = if (t.durationMs > 0) t.size * 8 / t.durationMs else 0
 
     // ---------- Info del archivo (calidad real, letra) y tapas ----------
 

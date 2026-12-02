@@ -542,6 +542,11 @@ fun SettingsSheet(vm: LocalVm) {
                 modifier = Modifier.clickable { ctx.startActivity(android.content.Intent(ctx, uy.gero.marealocal.widget.WidgetConfigActivity::class.java)); vm.settingsOpen = false },
             )
             ListItem(
+                headlineContent = { Text("Temas repetidos") }, supportingContent = { Text("Ver cuáles están más de una vez y borrar las copias de menor calidad") },
+                leadingContent = { Icon(Icons.Default.ContentCopy, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { vm.open(Screen.Duplicates); vm.settingsOpen = false },
+            )
+            ListItem(
                 headlineContent = { Text("Revisar la calidad") }, supportingContent = { Text("Lista de los temas que no están sin pérdida (AAC, MP3, Dolby Atmos…), para volver a bajarlos") },
                 leadingContent = { Icon(Icons.Default.GraphicEq, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { vm.open(Screen.Lossy); vm.settingsOpen = false },

@@ -66,6 +66,14 @@ class Collections(ctx: Context) {
     fun toggleLikedPin() = update(_state.value.let { it.copy(likedPinned = !it.likedPinned) })
     fun delete(id: String) = update(_state.value.let { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }) })
 
+    /** Si se borra una copia, lo que tenías marcado con ella pasa a la que quedó. */
+    fun replaceKeys(map: Map<String, String>) {
+        if (map.isEmpty()) return
+        val s = _state.value
+        fun List<String>.mapped() = map { map[it] ?: it }.distinct()
+        update(s.copy(liked = s.liked.mapped(), recent = s.recent.mapped(), playlists = s.playlists.map { it.copy(keys = it.keys.mapped()) }))
+    }
+
     fun played(t: LocalTrack) {
         val s = _state.value
         if (s.recent.firstOrNull() == t.key) return
