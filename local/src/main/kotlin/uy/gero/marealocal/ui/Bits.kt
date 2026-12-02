@@ -63,7 +63,7 @@ import uy.gero.marealocal.LocalTrack
 fun rememberCover(t: LocalTrack?): String? {
     val lib = LocalApp.instance.library
     // como "file://…": así Coil (tapas y color de fondo) la abre sin vueltas
-    val p by produceState<String?>(t?.let { lib.coverFile(it).takeIf { f -> f.exists() }?.let { f -> android.net.Uri.fromFile(f).toString() } }, t?.albumId) {
+    val p by produceState<String?>(t?.let { lib.coverUri(it)?.toString() }, t?.id) {
         value = t?.let { lib.cover(it)?.let { f -> android.net.Uri.fromFile(f).toString() } }
     }
     return p

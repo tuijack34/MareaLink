@@ -27,6 +27,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        BitPerfect.reset(this)
         // salida en coma flotante: un FLAC de 24 bits no se recorta a 16 al decodificarlo
         val renderers = DefaultRenderersFactory(this).setEnableAudioFloatOutput(true)
         val p = ExoPlayer.Builder(this, renderers)
@@ -35,6 +36,11 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         player = p
+        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioTrackConfig: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                BitPerfect.verify(this@PlaybackService, audioTrackConfig.encoding, audioTrackConfig.sampleRate)
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 prepareOutput(mediaItem)

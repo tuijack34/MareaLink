@@ -80,7 +80,10 @@ class Library(private val ctx: Context) {
             LocalArtist(name, ts, albums.filter { it.id in ids && it.artist == name })
         }.sortedBy { it.name.lowercase() }
         val folders = sorted.groupBy { it.folder }.map { (p, ts) -> LocalFolder(p, ts) }.sortedBy { it.path.lowercase() }
-        _state.value = Snapshot(sorted, albums, artists, folders, loaded = true)
+        val snap = Snapshot(sorted, albums, artists, folders, loaded = true)
+        _state.value = snap
+        // con la lista ya completa: borrar las tapas de temas que ya no están
+        if (sorted.isNotEmpty()) cleanCovers(snap)
     }
 
     // ---------- Info del archivo (calidad real, letra) y tapas ----------
@@ -154,33 +157,80 @@ class Library(private val ctx: Context) {
     }
 
     private val coverDir by lazy { File(ctx.cacheDir, "tapas").apply { mkdirs() } }
+    /** Tapas bajadas de internet: en la memoria de la app (no en caché), así no se vuelven a buscar. */
+    private val onlineDir by lazy { File(ctx.filesDir, "tapas_internet").apply { mkdirs() } }
     private val coverLock = Semaphore(3)
+    private val onlineLock = Semaphore(1)
     fun coverFile(t: LocalTrack) = File(coverDir, "a${t.albumId}.jpg")
     private fun noneFile(t: LocalTrack) = File(coverDir, "a${t.albumId}.none")
 
-    /** Devuelve la tapa (guardada como archivo para que la use Coil y la notificación) o null si el tema no trae. */
+    /** Un archivo por disco (artista + álbum); si el tema no tiene álbum, por tema. */
+    private fun onlineKey(t: LocalTrack): String {
+        val base = if (t.album == "Sin álbum") "${t.mainArtist}|${t.title}" else "${t.mainArtist}|${t.album}"
+        val md = java.security.MessageDigest.getInstance("SHA-1").digest(base.lowercase().toByteArray())
+        return md.take(10).joinToString("") { "%02x".format(it) }
+    }
+    fun onlineFile(t: LocalTrack) = File(onlineDir, onlineKey(t) + ".jpg")
+    private fun notFoundFile(t: LocalTrack) = File(onlineDir, onlineKey(t) + ".nf")
+    private fun failedFile(t: LocalTrack) = File(onlineDir, onlineKey(t) + ".err")
+
+    /** Devuelve la tapa (la del archivo, o la de internet si no trae) o null si no hay. */
     suspend fun cover(t: LocalTrack): File? {
         val f = coverFile(t)
         if (f.exists()) return f
-        if (noneFile(t).exists()) return null
-        return coverLock.withPermit {
-            withContext(Dispatchers.IO) {
-                if (f.exists()) return@withContext f
-                val bytes: ByteArray? = (if (t.isFlac) FlacReader.read(ctx, t.uri, wantPicture = true)?.picture else null)
-                    ?: runCatching { MediaMetadataRetriever().run { try { setDataSource(ctx, t.uri); embeddedPicture } finally { release() } } }.getOrNull()
-                val ok = when {
-                    bytes != null -> runCatching { f.writeBytes(bytes) }.isSuccess
-                    else -> runCatching {
-                        val bmp = ctx.contentResolver.loadThumbnail(t.uri, Size(800, 800), null)
-                        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                    }.isSuccess
+        onlineFile(t).takeIf { it.exists() }?.let { return it }
+        if (!noneFile(t).exists()) {
+            val got = coverLock.withPermit {
+                withContext(Dispatchers.IO) {
+                    if (f.exists()) return@withContext f
+                    val bytes: ByteArray? = (if (t.isFlac) FlacReader.read(ctx, t.uri, wantPicture = true)?.picture else null)
+                        ?: runCatching { MediaMetadataRetriever().run { try { setDataSource(ctx, t.uri); embeddedPicture } finally { release() } } }.getOrNull()
+                    val ok = when {
+                        bytes != null -> runCatching { f.writeBytes(bytes) }.isSuccess
+                        else -> runCatching {
+                            val bmp = ctx.contentResolver.loadThumbnail(t.uri, Size(800, 800), null)
+                            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                        }.isSuccess
+                    }
+                    if (ok) f else { f.delete(); noneFile(t).createNewFile(); null }
                 }
-                if (ok) f else { f.delete(); noneFile(t).createNewFile(); null }
             }
+            if (got != null) return got
+        }
+        return online(t)
+    }
+
+    /** Busca la tapa en internet una sola vez por disco. Si no hay, no se vuelve a buscar; si falló la conexión, se reintenta en un día. */
+    private suspend fun online(t: LocalTrack): File? {
+        val out = onlineFile(t)
+        if (notFoundFile(t).exists()) return null
+        failedFile(t).takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < 24 * 3600_000L }?.let { return null }
+        return onlineLock.withPermit {
+            if (out.exists()) return@withPermit out
+            if (notFoundFile(t).exists()) return@withPermit null
+            when (val r = CoverSearch.find(t)) {
+                is CoverSearch.Result.Found -> withContext(Dispatchers.IO) {
+                    runCatching { val tmp = File(out.path + ".tmp"); tmp.writeBytes(r.bytes); tmp.renameTo(out) }
+                    failedFile(t).delete()
+                    out.takeIf { it.exists() }
+                }
+                CoverSearch.Result.NotFound -> { withContext(Dispatchers.IO) { notFoundFile(t).createNewFile(); failedFile(t).delete() }; null }
+                CoverSearch.Result.Error -> { withContext(Dispatchers.IO) { failedFile(t).apply { delete(); createNewFile() } }; null }
+            }.also { kotlinx.coroutines.delay(250) } // sin apurar a los servicios
         }
     }
 
-    fun coverUri(t: LocalTrack): Uri? = coverFile(t).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+    /** Si un tema ya no está, se borran sus tapas (la sacada del archivo y la de internet). */
+    private fun cleanCovers(snap: Snapshot) {
+        runCatching {
+            val albumIds = snap.tracks.map { "a${it.albumId}" }.toHashSet()
+            coverDir.listFiles()?.forEach { f -> if (f.nameWithoutExtension !in albumIds) f.delete() }
+            val keys = snap.tracks.map { onlineKey(it) }.toHashSet()
+            onlineDir.listFiles()?.forEach { f -> if (f.name.substringBefore('.') !in keys) f.delete() }
+        }
+    }
+
+    fun coverUri(t: LocalTrack): Uri? = (coverFile(t).takeIf { it.exists() } ?: onlineFile(t).takeIf { it.exists() })?.let { Uri.fromFile(it) }
 }
 
 /** "2. tema" antes que "10. tema". */

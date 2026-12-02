@@ -22,8 +22,8 @@ android {
         applicationId = "uy.gero.marealocal"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "local-0.2.1"
+        versionCode = 4
+        versionName = "local-0.2.2"
     }
 
     val storePath = local("signing.storeFile")
@@ -61,6 +61,7 @@ android {
         )
     }
     buildFeatures { compose = true }
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/*.kotlin_module", "META-INF/INDEX.LIST", "META-INF/DEPENDENCIES")
     }
@@ -86,6 +87,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.guava:guava:33.3.1-android")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 
 // FLAC_TEST=/ruta/a/un.flac (24-bit/96 kHz con tapa y letra "Segunda" en 00:02.50) para probar el lector
