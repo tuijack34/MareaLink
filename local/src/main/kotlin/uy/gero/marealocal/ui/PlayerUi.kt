@@ -549,6 +549,16 @@ fun SettingsSheet(vm: LocalVm) {
                 leadingContent = { Icon(Icons.Default.Widgets, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { ctx.startActivity(android.content.Intent(ctx, uy.gero.marealocal.widget.WidgetConfigActivity::class.java)); vm.settingsOpen = false },
             )
+            if (set.hiddenFolders.isNotEmpty()) {
+                Text("Carpetas ocultas", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+                set.hiddenFolders.sorted().forEach { path ->
+                    ListItem(
+                        headlineContent = { Text(path.trimEnd('/').substringAfterLast('/')) }, supportingContent = { Text(path) },
+                        trailingContent = { TextButton(onClick = { store.update { it.copy(hiddenFolders = it.hiddenFolders - path) }; vm.rescan() }) { Text("Mostrar") } },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+            }
             ListItem(
                 headlineContent = { Text("Temas repetidos") }, supportingContent = { Text("Ver cuáles están más de una vez y borrar las copias de menor calidad") },
                 leadingContent = { Icon(Icons.Default.ContentCopy, null) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent),

@@ -12,6 +12,8 @@ data class LocalSettings(
     val autoSuggestions: Boolean = true,
     /** Fold abierto: reproductor al costado de la biblioteca. */
     val sidePane: Boolean = true,
+    /** Carpetas que no se leen (empiezan con esta ruta, por ejemplo "Download/"). */
+    val hiddenFolders: Set<String> = emptySet(),
 )
 
 class SettingsStore(private val prefs: SharedPreferences) {
@@ -19,6 +21,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
         LocalSettings(
             prefs.getInt("accent", 1), prefs.getBoolean("pureBlack", false), prefs.getBoolean("coverColors", true),
             prefs.getBoolean("autoSuggestions", true), prefs.getBoolean("sidePane", true),
+            prefs.getStringSet("hiddenFolders", emptySet())!!.toSet(),
         ),
     )
     val state: StateFlow<LocalSettings> = _state
@@ -28,6 +31,6 @@ class SettingsStore(private val prefs: SharedPreferences) {
         val s = f(_state.value)
         _state.value = s
         prefs.edit().putInt("accent", s.accent).putBoolean("pureBlack", s.pureBlack).putBoolean("coverColors", s.coverColors)
-            .putBoolean("autoSuggestions", s.autoSuggestions).putBoolean("sidePane", s.sidePane).apply()
+            .putBoolean("autoSuggestions", s.autoSuggestions).putBoolean("sidePane", s.sidePane).putStringSet("hiddenFolders", s.hiddenFolders).apply()
     }
 }

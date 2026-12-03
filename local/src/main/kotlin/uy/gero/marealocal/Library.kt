@@ -52,7 +52,9 @@ class Library(private val ctx: Context) {
         )
         val ghosts = ArrayList<String>()
         val ghostTracks = HashSet<Long>()
-        val sel = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000"
+        val sel = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000" +
+            if (android.os.Build.VERSION.SDK_INT >= 31) " AND ${MediaStore.Audio.Media.IS_RECORDING} = 0" else ""
+        val hidden = LocalApp.instance.settings.value.hiddenFolders
         ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, sel, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
@@ -62,6 +64,9 @@ class Library(private val ctx: Context) {
                 val artistRaw = c.getString(2).orEmpty().takeIf { it != "<unknown>" }.orEmpty()
                 val artists = artistRaw.split(';', '/').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("Desconocido") }
                 val name = c.getString(7).orEmpty()
+                // audios de WhatsApp, Telegram, grabaciones, tonos… y las carpetas que ocultaste
+                val rel = c.getString(8).orEmpty()
+                if (isNotMusicFolder(rel) || hidden.any { rel.startsWith(it, ignoreCase = true) }) continue
                 out += LocalTrack(
                     id = id,
                     uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
@@ -111,6 +116,14 @@ class Library(private val ctx: Context) {
         _state.value = snap
         // con la lista ya completa: borrar las tapas de temas que ya no están
         if (sorted.isNotEmpty()) cleanCovers(snap)
+    }
+
+    // se compara carpeta por carpeta (no por pedazos de texto), para no ocultar algo como "Music/Ringtones Remix/"
+    private val notMusic = setOf("whatsapp", "whatsapp audio", "whatsapp voice notes", "telegram", "telegram audio", "signal", "recordings", "voice recorder", "call", "call recordings", "callrecord", "notifications", "ringtones", "alarms")
+    private fun isNotMusicFolder(rel: String): Boolean {
+        val r = rel.lowercase()
+        // Android/media/ es donde guardan WhatsApp, Telegram, etc. en los Android nuevos
+        return r.startsWith("android/media/") || r.split('/').any { it.trim() in notMusic }
     }
 
     /** Calidad aproximada sin abrir el archivo: tamaño / duración. */

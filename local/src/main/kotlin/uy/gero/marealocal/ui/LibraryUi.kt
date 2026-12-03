@@ -226,6 +226,11 @@ fun LibraryRoot(vm: LocalVm, bottomPad: Dp) {
                                 Text(f.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${f.tracks.size} temas · ${f.path}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            IconButton(onClick = {
+                                LocalApp.instance.settings.update { it.copy(hiddenFolders = it.hiddenFolders + f.path) }
+                                vm.message = "\"${f.name}\" oculta. La podés volver a mostrar en Ajustes."
+                                vm.rescan()
+                            }) { Icon(Icons.Default.VisibilityOff, "Ocultar esta carpeta", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
                 }
