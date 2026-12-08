@@ -248,22 +248,45 @@ class TidalApi(private val credentials: CredentialsProvider) {
      * se piden en fila (son livianas) y la info de cada página se completa en paralelo.
      * [onChunk] recibe los temas en orden a medida que están listos.
      */
-    suspend fun loadAllTracksFast(path: String, params: List<Pair<String, String>>, onChunk: suspend (List<Track>) -> Unit) = kotlinx.coroutines.coroutineScope {
+    /** Cómo salió la carga de una lista: cuántos temas no se pudieron traer y cuántos TIDAL ya no ofrece. */
+    data class LoadResult(val requested: Int, val failed: Int, val unavailable: Int)
+
+    suspend fun loadAllTracksFast(path: String, params: List<Pair<String, String>>, onChunk: suspend (List<Track>) -> Unit): LoadResult = kotlinx.coroutines.coroutineScope {
         ensureCountry()
-        val sem = kotlinx.coroutines.sync.Semaphore(4)
+        val sem = kotlinx.coroutines.sync.Semaphore(3)
         val parts = mutableListOf<kotlinx.coroutines.Deferred<List<Track>>>()
         var emitted = 0
+        var requested = 0
+        val failed = java.util.concurrent.atomic.AtomicInteger(0)
+        val unavailable = java.util.concurrent.atomic.AtomicInteger(0)
         var doc = get(path, params)
         var guard = 0
         while (true) {
             val ids = doc.data.filter { it.optString("type") == "tracks" }.map { it.optString("id") }
-            parts += async { sem.acquire(); try { runCatching { tracks(ids) }.getOrDefault(emptyList()) } finally { sem.release() } }
+            requested += ids.size
+            parts += async {
+                sem.acquire()
+                try {
+                    // antes, si TIDAL decía "demasiados pedidos" 3 veces seguidas, esos 20 temas se perdían sin aviso.
+                    // Ahora se reintenta con paciencia (2, 4, 8, 16, 30 s) antes de darlos por perdidos.
+                    var got: List<Track>? = null
+                    var attempt = 0
+                    while (got == null && attempt < 6) {
+                        got = runCatching { tracks(ids) }.getOrNull()
+                        if (got == null) { attempt++; kotlinx.coroutines.delay(minOf(30_000L, 1000L shl attempt)) }
+                    }
+                    if (got == null) { failed.addAndGet(ids.size); DiagLog.add("Lista", "$path: no pude traer ${ids.size} temas tras 6 intentos") }
+                    else unavailable.addAndGet(ids.size - got.size)
+                    got ?: emptyList()
+                } finally { sem.release() }
+            }
             while (emitted < parts.size && parts[emitted].isCompleted) onChunk(parts[emitted++].await())
             val next = doc.next ?: break
             if (++guard > 200) break
             doc = get(next)
         }
         while (emitted < parts.size) onChunk(parts[emitted++].await())
+        LoadResult(requested, failed.get(), unavailable.get())
     }
 
     /** Solo los IDs de una colección (sin pedir los datos de cada tema): sirve para saber qué tiene "me gusta". */

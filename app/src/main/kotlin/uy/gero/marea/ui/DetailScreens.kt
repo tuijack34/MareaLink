@@ -3,6 +3,7 @@ package uy.gero.marea.ui
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.foundation.background
@@ -232,7 +233,13 @@ fun TrackCollection(
             item {
                 CollectionHeader(
                     title = title, subtitle = subtitle,
-                    meta = listOfNotNull(meta?.takeIf { it.isNotBlank() }, if (loaded.loading) "cargando ${tracks.size}…" else if (loaded.refreshing) "actualizando…" else null).joinToString(" · "),
+                    meta = listOfNotNull(
+                        meta?.takeIf { it.isNotBlank() },
+                        if (loaded.loading) "cargando ${tracks.size}…" else if (loaded.refreshing) "actualizando…" else null,
+                        // por qué la cuenta de TIDAL y la lista pueden no coincidir
+                        loaded.unavailable.takeIf { it > 0 && !loaded.loading }?.let { "$it no disponibles en TIDAL" },
+                        loaded.hiddenRepeats.takeIf { it > 0 && !loaded.loading }?.let { "$it repetidos ocultos" },
+                    ).joinToString(" · "),
                     cover = cover, coverColors = coverColors,
                     onPlay = { onPlay(false) }, onShuffle = { onPlay(true) },
                     onRadio = tracks.firstOrNull()?.let { first -> { vm.player.startRadio(first) } },
@@ -264,7 +271,14 @@ fun TrackCollection(
                     TrackRow(tr, tr.id == currentId, actions, onClick = { vm.playLoadedFrom(loaded, i, title) })
                 }
             }
-            loaded.error?.let { e -> item { ErrorBox(e) } }
+            loaded.error?.let { e ->
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(e, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                        loaded.retry?.let { r -> TextButton(onClick = r) { Text("Reintentar") } }
+                    }
+                }
+            }
         }
         Box(Modifier.statusBarsPad().padding(8.dp)) { if (!collapsed) BackButton(vm) }
         CollapsedTitleBar(title, collapsed) { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") } }

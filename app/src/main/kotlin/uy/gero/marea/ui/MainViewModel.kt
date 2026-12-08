@@ -40,6 +40,13 @@ class LoadedList(private val noRepeats: Boolean = false) {
     /** Se muestra lo guardado en el teléfono y mientras tanto se trae lo nuevo de TIDAL. */
     var refreshing by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** Temas que TIDAL tiene en la lista pero ya no ofrece (no disponibles en tu país o retirados). */
+    var unavailable by mutableStateOf(0)
+    /** Temas que no se pudieron traer (TIDAL limitó los pedidos): se puede reintentar. */
+    var failed by mutableStateOf(0)
+    /** Mismo tema repetido que no se muestra (solo en Me gusta). */
+    var hiddenRepeats by mutableStateOf(0)
+    var retry: (() -> Unit)? = null
     private val seen = HashSet<String>()
 
     private fun accept(t: Track): Boolean {
@@ -53,6 +60,7 @@ class LoadedList(private val noRepeats: Boolean = false) {
     /** Agrega sin repetir (en "me gusta" tampoco entra el mismo tema con otro id). */
     fun addUnique(list: List<Track>, atStart: Boolean = false) {
         val fresh = list.filter { accept(it) }
+        hiddenRepeats += list.size - fresh.size
         if (fresh.isEmpty()) return
         if (atStart) tracks.addAll(0, fresh) else tracks.addAll(fresh)
     }
@@ -60,6 +68,7 @@ class LoadedList(private val noRepeats: Boolean = false) {
     fun replaceAll(list: List<Track>) {
         seen.clear()
         val fresh = list.filter { accept(it) }
+        hiddenRepeats = list.size - fresh.size
         if (fresh.map { it.id } == tracks.map { it.id }) { tracks.indices.forEach { if (tracks[it] != fresh[it]) tracks[it] = fresh[it] }; return }
         tracks.clear(); tracks.addAll(fresh)
     }
@@ -225,6 +234,11 @@ class MainViewModel : ViewModel() {
     private fun loadList(key: String, path: String, params: List<Pair<String, String>>): LoadedList =
         loadedLists.getOrPut(key) {
             LoadedList(noRepeats = key == "liked").also { l ->
+                l.retry = {
+                    // reintento: lo que se ve queda, y al terminar se reemplaza por la lista completa
+                    l.error = null; l.refreshing = true
+                    viewModelScope.launch { fill(l, key, path, params, l.tracks.toList()) }
+                }
                 viewModelScope.launch {
                     // 1) lo que quedó guardado de la última vez aparece al toque
                     val cached = uy.gero.marea.ListCache.read(key)
@@ -233,22 +247,34 @@ class MainViewModel : ViewModel() {
                         if (key == "liked") cached.forEach { favoriteTrackIds[it.id] = true }
                     }
                     // 2) y en el fondo se trae la versión actual de TIDAL
-                    val fresh = mutableListOf<Track>()
-                    runCatching {
-                        api.loadAllTracksFast(path, params) { chunk ->
-                            fresh += chunk
-                            if (cached == null) l.addUnique(chunk)
-                            if (key == "liked") chunk.forEach { favoriteTrackIds[it.id] = true }
-                        }
-                    }.onSuccess {
-                        if (cached != null) l.replaceAll(fresh)
-                        uy.gero.marea.ListCache.write(key, fresh)
-                    }.onFailure { if (cached == null) l.error = it.message }
-                    l.loading = false; l.refreshing = false
-                    uy.gero.marea.DiagLog.add("Lista", "$key: ${l.tracks.size} temas" + if (cached != null) " (había ${cached.size} guardados)" else "")
+                    fill(l, key, path, params, cached)
                 }
             }
         }
+
+    private suspend fun fill(l: LoadedList, key: String, path: String, params: List<Pair<String, String>>, cached: List<Track>?) {
+        val fresh = mutableListOf<Track>()
+        runCatching {
+            api.loadAllTracksFast(path, params) { chunk ->
+                fresh += chunk
+                if (cached == null) l.addUnique(chunk)
+                if (key == "liked") chunk.forEach { favoriteTrackIds[it.id] = true }
+            }
+        }.onSuccess { r ->
+            l.unavailable = r.unavailable
+            l.failed = r.failed
+            if (r.failed == 0) {
+                if (cached != null) l.replaceAll(fresh)
+                uy.gero.marea.ListCache.write(key, fresh)
+            } else {
+                // incompleta: no se guarda (sería guardar el error); si lo guardado tenía más, queda eso
+                if (cached != null && fresh.size > cached.size) l.replaceAll(fresh)
+                l.error = "No pude traer ${r.failed} temas: TIDAL limitó los pedidos."
+            }
+        }.onFailure { if (cached == null) l.error = it.message else l.error = "No pude actualizar la lista: ${it.message}" }
+        l.loading = false; l.refreshing = false
+        uy.gero.marea.DiagLog.add("Lista", "$key: ${l.tracks.size} temas, ${l.unavailable} no disponibles, ${l.failed} sin traer, ${l.hiddenRepeats} repetidos ocultos" + if (cached != null) " (había ${cached.size} guardados)" else "")
+    }
 
     /**
      * Reproduce una lista que puede estar todavía cargando: arranca con lo que hay y va sumando
